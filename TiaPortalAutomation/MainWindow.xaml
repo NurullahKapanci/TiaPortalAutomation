@@ -217,13 +217,58 @@
                             Padding="14,8" Click="BtnAnalyzeExcel_Click"/>
                 </Grid>
 
-                <!-- Fark Listesi Tablosu -->
-                <DataGrid x:Name="GridDiffs" Grid.Row="2" AutoGenerateColumns="False" IsReadOnly="True"
-                          Background="#16191D" Foreground="#E4E6EB" RowBackground="#16191D" AlternatingRowBackground="#1B1F24"
-                          BorderBrush="#2D323B" BorderThickness="1" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#262B33"
-                          HeadersVisibility="Column">
-                    <DataGrid.ColumnHeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
+                <!-- Fark Listesi ve Excel Sekmeleri -->
+                <TabControl Grid.Row="2" Background="Transparent" BorderBrush="#2D323B" BorderThickness="1">
+                    <TabControl.Resources>
+                        <Style TargetType="TabItem">
+                            <Setter Property="Background" Value="#1C1F24"/>
+                            <Setter Property="Foreground" Value="#9AA0A6"/>
+                            <Setter Property="FontSize" Value="12.5"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="Padding" Value="14,7"/>
+                            <Setter Property="BorderBrush" Value="#2D323B"/>
+                            <Setter Property="BorderThickness" Value="1,1,1,0"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="TabItem">
+                                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6,6,0,0"
+                                Padding="{TemplateBinding Padding}"
+                                Margin="0,0,4,0"
+                                Cursor="Hand">
+                                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#22262E"/>
+                                                <Setter Property="Foreground" Value="#00B3B3"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Foreground" Value="#E4E6EB"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+
+                        <Style x:Key="DarkDataGridStyle" TargetType="DataGrid">
+                            <Setter Property="AutoGenerateColumns" Value="False"/>
+                            <Setter Property="IsReadOnly" Value="True"/>
+                            <Setter Property="Background" Value="#16191D"/>
+                            <Setter Property="Foreground" Value="#E4E6EB"/>
+                            <Setter Property="RowBackground" Value="#16191D"/>
+                            <Setter Property="AlternatingRowBackground" Value="#1B1F24"/>
+                            <Setter Property="BorderBrush" Value="#2D323B"/>
+                            <Setter Property="BorderThickness" Value="1"/>
+                            <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+                            <Setter Property="HorizontalGridLinesBrush" Value="#262B33"/>
+                            <Setter Property="HeadersVisibility" Value="Column"/>
+                        </Style>
+
+                        <Style x:Key="DarkColumnHeaderStyle" TargetType="DataGridColumnHeader">
                             <Setter Property="Background" Value="#22262E"/>
                             <Setter Property="Foreground" Value="#E4E6EB"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -231,16 +276,60 @@
                             <Setter Property="BorderBrush" Value="#2D323B"/>
                             <Setter Property="BorderThickness" Value="0,0,1,1"/>
                         </Style>
-                    </DataGrid.ColumnHeaderStyle>
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="145"/>
-                        <DataGridTextColumn Header="Cihaz Adı" Binding="{Binding DeviceName}" Width="160"/>
-                        <DataGridTextColumn Header="Sipariş Kodu (MLFB)" Binding="{Binding OrderNumber}" Width="190"/>
-                        <DataGridTextColumn Header="Sürüm" Binding="{Binding Version}" Width="90"/>
-                        <DataGridTextColumn Header="Ağ / Subnet" Binding="{Binding SubnetName}" Width="140"/>
-                        <DataGridTextColumn Header="IP Adresi" Binding="{Binding IpAddress}" Width="*"/>
-                    </DataGrid.Columns>
-                </DataGrid>
+                    </TabControl.Resources>
+
+                    <!-- 1. SEKME: Devices -->
+                    <TabItem Header="Devices">
+                        <DataGrid x:Name="GridDiffs"
+                  Style="{StaticResource DarkDataGridStyle}"
+                  ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="145"/>
+                                <DataGridTextColumn Header="Cihaz Adı" Binding="{Binding DeviceName}" Width="160"/>
+                                <DataGridTextColumn Header="Sipariş Kodu (MLFB)" Binding="{Binding OrderNumber}" Width="190"/>
+                                <DataGridTextColumn Header="Sürüm" Binding="{Binding Version}" Width="90"/>
+                                <DataGridTextColumn Header="Ağ / Subnet" Binding="{Binding SubnetName}" Width="140"/>
+                                <DataGridTextColumn Header="IP Adresi" Binding="{Binding IpAddress}" Width="*"/>
+                                <DataGridTextColumn Header="Subnet Mask" Binding="{Binding CurrentRow.SubnetMask}" Width="130"/>
+                                <DataGridTextColumn Header="Comment" Binding="{Binding CurrentRow.Comment}" Width="200"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </TabItem>
+
+                    <!-- 2. SEKME: PLC Tags -->
+                    <TabItem Header="PLC Tags">
+                        <DataGrid x:Name="GridPlcTags"
+                  Style="{StaticResource DarkDataGridStyle}"
+                  ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="165"/>
+                                <DataGridTextColumn Header="PLC Cihazı" Binding="{Binding PlcDeviceName}" Width="150"/>
+                                <DataGridTextColumn Header="Tag Tablosu" Binding="{Binding TagTableName}" Width="160"/>
+                                <DataGridTextColumn Header="Tag Adı" Binding="{Binding TagName}" Width="170"/>
+                                <DataGridTextColumn Header="Veri Tipi" Binding="{Binding DataType}" Width="105"/>
+                                <DataGridTextColumn Header="Adres" Binding="{Binding LogicalAddress}" Width="120"/>
+                                <DataGridTextColumn Header="Comment" Binding="{Binding Comment}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </TabItem>
+
+                    <!-- 3. SEKME: Data Blocks -->
+                    <TabItem Header="Data Blocks">
+                        <DataGrid x:Name="GridDataBlocks"
+                  Style="{StaticResource DarkDataGridStyle}"
+                  ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="165"/>
+                                <DataGridTextColumn Header="PLC Cihazı" Binding="{Binding PlcDeviceName}" Width="150"/>
+                                <DataGridTextColumn Header="Blok Adı" Binding="{Binding BlockName}" Width="150"/>
+                                <DataGridTextColumn Header="Alan Adı" Binding="{Binding FieldName}" Width="165"/>
+                                <DataGridTextColumn Header="Veri Tipi" Binding="{Binding DataType}" Width="105"/>
+                                <DataGridTextColumn Header="Başlangıç Değeri" Binding="{Binding InitialValue}" Width="135"/>
+                                <DataGridTextColumn Header="Comment" Binding="{Binding Comment}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </TabItem>
+                </TabControl>
 
                 <!-- Silinen Satır Uyarısı ve Uygula Butonu -->
                 <Grid Grid.Row="3" Margin="0,12,0,0">

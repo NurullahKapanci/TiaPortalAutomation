@@ -83,6 +83,10 @@
       <HintPath>..\..\..\..\..\..\Program Files\Siemens\Automation\Portal V21\PublicAPI\V21\net48\Siemens.Engineering.Base.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="Siemens.Engineering.Step7">
+      <HintPath>..\..\..\..\..\..\Program Files\Siemens\Automation\Portal V21\PublicAPI\V21\net48\Siemens.Engineering.Step7.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="SixLabors.Fonts, Version=1.0.0.0, Culture=neutral, PublicKeyToken=d998eea7b14cab13, processorArchitecture=MSIL">
       <HintPath>..\packages\SixLabors.Fonts.1.0.0\lib\netstandard2.0\SixLabors.Fonts.dll</HintPath>
     </Reference>
@@ -119,7 +123,10 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </ApplicationDefinition>
-    <Compile Include="Models\DeviceModels.cs" />
+    <Compile Include="Models\DataBlockFieldModel.cs" />
+    <Compile Include="Models\DeviceDiffItem.cs" />
+    <Compile Include="Models\DeviceRowModel.cs" />
+    <Compile Include="Models\PlcTagRowModel.cs" />
     <Compile Include="Services\ExcelDeviceService.cs" />
     <Compile Include="Services\TiaPortalService.cs" />
     <Page Include="MainWindow.xaml">

@@ -1,4 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
 
 namespace TiaPortalAutomation.Models
 {
@@ -8,37 +12,6 @@ namespace TiaPortalAutomation.Models
         Modified,   // Excel'de var, kayıtlı/mevcut durumuna göre değişmiş
         Unchanged,  // Değişiklik yok
         Removed     // Önceki/mevcut listede vardı, Excel'den çıkarılmış
-    }
-
-    public class DeviceRowModel
-    {
-        public string DeviceName { get; set; }
-        public string OrderNumber { get; set; }
-        public string Version { get; set; }
-        public string SubnetName { get; set; }
-        public string IpAddress { get; set; }
-
-        public bool IsEmptyRow =>
-            string.IsNullOrWhiteSpace(DeviceName) &&
-            string.IsNullOrWhiteSpace(OrderNumber) &&
-            string.IsNullOrWhiteSpace(Version) &&
-            string.IsNullOrWhiteSpace(SubnetName) &&
-            string.IsNullOrWhiteSpace(IpAddress);
-
-        public string Fingerprint =>
-            $"{DeviceName?.Trim()}|{OrderNumber?.Trim()}|{Version?.Trim()}|{SubnetName?.Trim()}|{IpAddress?.Trim()}";
-
-        public DeviceRowModel Clone()
-        {
-            return new DeviceRowModel
-            {
-                DeviceName = DeviceName,
-                OrderNumber = OrderNumber,
-                Version = Version,
-                SubnetName = SubnetName,
-                IpAddress = IpAddress
-            };
-        }
     }
 
     public class DeviceDiffItem

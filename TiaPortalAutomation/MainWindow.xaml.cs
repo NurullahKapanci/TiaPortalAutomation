@@ -1,11 +1,15 @@
-﻿using System;
-using System.IO;
-using System.Windows;
-using Microsoft.Win32;
-using TiaPortalAutomation.Services;
+﻿using Microsoft.Win32;
+using Siemens.Engineering.HW;
+using Siemens.Engineering.HW.Features;
+using Siemens.Engineering.SW;
+using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
+using System.Windows;
 using TiaPortalAutomation.Models;
+using TiaPortalAutomation.Services;
 
 namespace TiaPortalAutomation
 {
@@ -207,7 +211,7 @@ namespace TiaPortalAutomation
         private void BtnAnalyzeExcel_Click(object sender, RoutedEventArgs e)
         {
             string excelPath = TxtExcelPath.Text.Trim();
-            if (string.IsNullOrWhiteSpace(excelPath) || !File.Exists(excelPath))
+            if (string.IsNullOrWhiteSpace(excelPath) || !System.IO.File.Exists(excelPath))
             {
                 MessageBox.Show("Lütfen geçerli bir .xlsx dosyası seçin.", "Dosya Gerekli", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
@@ -236,6 +240,33 @@ namespace TiaPortalAutomation
                     row => _tiaService.DeviceExistsInProject(row));
                 GridDiffs.ItemsSource = _currentDiffs;
 
+                // Mevcut proje cihazlarını sözlüğe topla
+                var projectDevicesByName = new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase);
+
+                if (_tiaService.CurrentProject != null && _tiaService.CurrentProject.Devices != null)
+                {
+                    foreach (Device dev in _tiaService.CurrentProject.Devices)
+                    {
+                        if (dev != null && !string.IsNullOrWhiteSpace(dev.Name) && !projectDevicesByName.ContainsKey(dev.Name))
+                        {
+                            projectDevicesByName[dev.Name] = dev;
+                        }
+                    }
+                }
+
+                // PLC Tags ve Data Blocks sayfalarını oku, durumlarını hesapla ve tablolara bağla
+                _currentPlcTags = _excelService.ReadPlcTagsFromExcel(excelPath);
+                _currentDbFields = _excelService.ReadDataBlockFieldsFromExcel(excelPath);
+
+                _tiaService.EvaluatePlcTagRowsStatus(_currentPlcTags, projectDevicesByName);
+                _tiaService.EvaluateDataBlockRowsStatus(_currentDbFields, projectDevicesByName);
+
+                GridPlcTags.ItemsSource = null;
+                GridPlcTags.ItemsSource = _currentPlcTags;
+
+                GridDataBlocks.ItemsSource = null;
+                GridDataBlocks.ItemsSource = _currentDbFields;
+
                 var removedItems = _currentDiffs.Where(d => d.Status == DeviceDiffStatus.Removed).ToList();
                 ChkDeleteRemovedDevices.IsChecked = false;
 
@@ -258,18 +289,23 @@ namespace TiaPortalAutomation
                     RemovedWarningPanel.Visibility = Visibility.Collapsed;
                 }
 
-                bool hasActionableDiff = _currentDiffs.Any(d =>
+                bool hasDeviceDiff = _currentDiffs.Any(d =>
                     d.Status == DeviceDiffStatus.Added ||
                     d.Status == DeviceDiffStatus.Modified ||
                     d.Status == DeviceDiffStatus.Removed);
 
-                BtnApplyChanges.IsEnabled = hasActionableDiff;
+                bool hasSoftwareRows = (_currentPlcTags != null && _currentPlcTags.Count > 0) ||
+                                       (_currentDbFields != null && _currentDbFields.Count > 0);
+
+                BtnApplyChanges.IsEnabled = hasDeviceDiff || hasSoftwareRows;
 
                 int added = _currentDiffs.Count(d => d.Status == DeviceDiffStatus.Added);
                 int modified = _currentDiffs.Count(d => d.Status == DeviceDiffStatus.Modified);
                 int removed = removedItems.Count;
+                int tagCount = _currentPlcTags != null ? _currentPlcTags.Count : 0;
+                int dbCount = _currentDbFields != null ? _currentDbFields.Count : 0;
 
-                TxtStatus.Text = $"Analiz tamamlandı -> Yeni: {added}, Değişen: {modified}, Silinen: {removed}";
+                TxtStatus.Text = $"Analiz tamamlandı -> Yeni: {added}, Değişen: {modified}, Silinen: {removed} | Tag: {tagCount}, DB Satırı: {dbCount}";
             }
             catch (Exception ex)
             {
@@ -279,11 +315,17 @@ namespace TiaPortalAutomation
 
         private async void BtnApplyChanges_Click(object sender, RoutedEventArgs e)
         {
-            if (_currentDiffs == null || _currentDiffs.Count == 0)
+            bool hasDeviceDiffs = _currentDiffs != null && _currentDiffs.Count > 0;
+            bool hasTagRows = _currentPlcTags != null && _currentPlcTags.Count > 0;
+            bool hasDbRows = _currentDbFields != null && _currentDbFields.Count > 0;
+
+            if (!hasDeviceDiffs && !hasTagRows && !hasDbRows)
                 return;
 
             bool deleteRemoved = ChkDeleteRemovedDevices.IsChecked == true;
-            var removedItems = _currentDiffs.Where(d => d.Status == DeviceDiffStatus.Removed).ToList();
+            var removedItems = _currentDiffs != null
+        ? _currentDiffs.Where(d => d.Status == DeviceDiffStatus.Removed).ToList()
+        : new List<DeviceDiffItem>();
 
             if (removedItems.Count > 0)
             {
@@ -302,21 +344,90 @@ namespace TiaPortalAutomation
 
             try
             {
-                string summary = await _tiaService.ApplyDeviceChangesAsync(_currentDiffs, deleteRemoved);
+                // UI mesajının çizilmesi için 1 frame nefes aldır, Openness çağrısını aynı thread'de tut
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
 
-                // Silinen cihazlar görmezden gelindiyse snapshot'ta da mevcut Excel listesini koru;
-                // silindiyse yeni Excel listesini snapshot olarak kaydet.
-                _excelService.SaveSnapshot(_currentSnapshotPath, _currentExcelRows);
-
-                var updatedDiffs = new List<DeviceDiffItem>();
-                foreach (var d in _currentDiffs)
+                string deviceSummary = string.Empty;
+                if (hasDeviceDiffs)
                 {
-                    if (d.Status == DeviceDiffStatus.Removed)
+                    deviceSummary = await _tiaService.ApplyDeviceChangesAsync(_currentDiffs, deleteRemoved);
+                }
+
+                // Güncel proje cihaz sözlüğünü çıkar
+                var projectDevicesByName = new Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase);
+                if (_tiaService.CurrentProject != null && _tiaService.CurrentProject.Devices != null)
+                {
+                    foreach (Device dev in _tiaService.CurrentProject.Devices)
                     {
-                        if (!deleteRemoved)
+                        if (dev != null && !string.IsNullOrWhiteSpace(dev.Name) && !projectDevicesByName.ContainsKey(dev.Name))
                         {
-                            // Görmezden gelindiyse projede kalıyor; güncel listede kalıcı hale gelsin
-                            if (d.PreviousRow != null)
+                            projectDevicesByName[dev.Name] = dev;
+                        }
+                    }
+                }
+
+                int appliedTagDevices = 0;
+                int appliedDbDevices = 0;
+
+                // PLC Tags satırlarını cihazlara göre gruplayıp projeye uygula
+                if (hasTagRows)
+                {
+                    var tagGroups = _currentPlcTags
+                        .Where(r => r != null && !string.IsNullOrWhiteSpace(r.TagName))
+                        .GroupBy(r => (r.PlcDeviceName ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var grp in tagGroups)
+                    {
+                        Device targetDevice = ResolveTargetDevice(projectDevicesByName, grp.Key);
+                        if (targetDevice != null)
+                        {
+                            _tiaService.CreateOrUpdatePlcTags(targetDevice, grp);
+                            appliedTagDevices++;
+                        }
+                    }
+                }
+
+                // DataBlock satırlarını cihazlara göre gruplayıp mevcut GlobalDB'ler için işle
+                if (hasDbRows)
+                {
+                    var dbGroups = _currentDbFields
+                        .Where(r => r != null && (!string.IsNullOrWhiteSpace(r.BlockName) || !string.IsNullOrWhiteSpace(r.FieldName)))
+                        .GroupBy(r => (r.PlcDeviceName ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var grp in dbGroups)
+                    {
+                        Device targetDevice = ResolveTargetDevice(projectDevicesByName, grp.Key);
+                        if (targetDevice != null)
+                        {
+                            PlcSoftware plcSoftware = _tiaService.GetPlcSoftware(targetDevice);
+                            if (plcSoftware != null)
+                            {
+                                foreach (var dbGrp in grp.Where(x => !string.IsNullOrWhiteSpace(x.BlockName))
+                         .GroupBy(x => x.BlockName.Trim(), StringComparer.OrdinalIgnoreCase))
+                                {
+                                    _tiaService.CreateGlobalDbFromXml(plcSoftware, dbGrp.Key, dbGrp);
+                                }
+                                appliedDbDevices++;
+                            }
+
+                        }
+                    }
+                }
+
+                // Snapshot ve cihaz diff listesini güncelle
+                if (_currentSnapshotPath != null && _currentExcelRows != null)
+                {
+                    _excelService.SaveSnapshot(_currentSnapshotPath, _currentExcelRows);
+                }
+
+                if (_currentDiffs != null)
+                {
+                    var updatedDiffs = new List<DeviceDiffItem>();
+                    foreach (var d in _currentDiffs)
+                    {
+                        if (d.Status == DeviceDiffStatus.Removed)
+                        {
+                            if (!deleteRemoved && d.PreviousRow != null)
                             {
                                 updatedDiffs.Add(new DeviceDiffItem
                                 {
@@ -326,25 +437,39 @@ namespace TiaPortalAutomation
                                 });
                             }
                         }
-                        // deleteRemoved == true ise projeden silindi, yeni listede gösterme
-                    }
-                    else
-                    {
-                        var rowRef = d.CurrentRow ?? d.PreviousRow;
-                        updatedDiffs.Add(new DeviceDiffItem
+                        else
                         {
-                            Status = DeviceDiffStatus.Unchanged,
-                            CurrentRow = rowRef?.Clone(),
-                            PreviousRow = rowRef?.Clone()
-                        });
+                            var rowRef = d.CurrentRow ?? d.PreviousRow;
+                            updatedDiffs.Add(new DeviceDiffItem
+                            {
+                                Status = DeviceDiffStatus.Unchanged,
+                                CurrentRow = rowRef?.Clone(),
+                                PreviousRow = rowRef?.Clone()
+                            });
+                        }
                     }
+
+                    _currentDiffs = updatedDiffs;
+                    GridDiffs.ItemsSource = null;
+                    GridDiffs.ItemsSource = _currentDiffs;
                 }
 
-                _currentDiffs = updatedDiffs;
-                GridDiffs.ItemsSource = null;
-                GridDiffs.ItemsSource = _currentDiffs;
                 RemovedWarningPanel.Visibility = Visibility.Collapsed;
                 ChkDeleteRemovedDevices.IsChecked = false;
+
+                // Tag ve DataBlock durumlarını yeniden değerlendirip tablolara yansıt
+                _tiaService.EvaluatePlcTagRowsStatus(_currentPlcTags, projectDevicesByName);
+                _tiaService.EvaluateDataBlockRowsStatus(_currentDbFields, projectDevicesByName);
+
+                GridPlcTags.ItemsSource = null;
+                GridPlcTags.ItemsSource = _currentPlcTags;
+
+                GridDataBlocks.ItemsSource = null;
+                GridDataBlocks.ItemsSource = _currentDbFields;
+
+                string summary = string.IsNullOrWhiteSpace(deviceSummary)
+                    ? $"İşlem tamamlandı -> Tag işlenen cihaz: {appliedTagDevices}, DB kontrol edilen cihaz: {appliedDbDevices}"
+                    : $"{deviceSummary}\nTag işlenen cihaz: {appliedTagDevices}, DB kontrol edilen cihaz: {appliedDbDevices}";
 
                 SetLoadingState(false, summary);
                 MessageBox.Show(summary, "İşlem Tamamlandı", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -352,9 +477,38 @@ namespace TiaPortalAutomation
             catch (Exception ex)
             {
                 SetLoadingState(false, "Uygulama sırasında hata oluştu.");
-                BtnApplyChanges.IsEnabled = true;
-                MessageBox.Show($"Cihazlar uygulanırken hata:\n{ex.Message}", "Openness Hatası", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"Değişiklikler uygulanırken hata:\n{ex.Message}", "Openness Hatası", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+            finally
+            {
+                BtnApplyChanges.IsEnabled = true;
+            }
+        }
+
+        private Device ResolveTargetDevice(IDictionary<string, Device> projectDevicesByName, string requestedName)
+        {
+            if (projectDevicesByName == null || projectDevicesByName.Count == 0 || string.IsNullOrWhiteSpace(requestedName))
+                return null;
+
+            string cleanKey = requestedName.Trim();
+
+            if (projectDevicesByName.TryGetValue(cleanKey, out Device exact))
+                return exact;
+
+            if (projectDevicesByName.TryGetValue(cleanKey + "_Item", out Device withItemSuffix))
+                return withItemSuffix;
+
+            foreach (var kvp in projectDevicesByName)
+            {
+                if (string.Equals(kvp.Key, cleanKey, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(kvp.Key, cleanKey + "_Item", StringComparison.OrdinalIgnoreCase) ||
+                    kvp.Key.StartsWith(cleanKey + "_", StringComparison.OrdinalIgnoreCase))
+                {
+                    return kvp.Value;
+                }
+            }
+
+            return null;
         }
 
         private void BtnReadTypeIds_Click(object sender, RoutedEventArgs e)
@@ -406,5 +560,71 @@ namespace TiaPortalAutomation
             win.Content = txtBox;
             win.ShowDialog();
         }
+
+        public ObservableCollection<PlcTagRowModel> PlcTags { get; } = new ObservableCollection<PlcTagRowModel>();
+
+        public ObservableCollection<DataBlockFieldModel> DataBlockFields { get; } = new ObservableCollection<DataBlockFieldModel>();
+
+        private void LoadExcelSheetsToUi(string excelPath)
+        {
+            var excelService = new ExcelDeviceService();
+
+            // Mevcut Devices yükleme kodun...
+            // var devices = excelService.ReadDevicesFromExcel(excelPath);
+
+            var tags = excelService.ReadPlcTagsFromExcel(excelPath);
+            var dbFields = excelService.ReadDataBlockFieldsFromExcel(excelPath);
+
+            PlcTags.Clear();
+            foreach (var tag in tags)
+            {
+                PlcTags.Add(tag);
+            }
+
+            DataBlockFields.Clear();
+            foreach (var field in dbFields)
+            {
+                DataBlockFields.Add(field);
+            }
+        }
+
+        private void BtnInspectPlcSoftware_Click(object sender, RoutedEventArgs e)
+        {
+            if (_tiaService == null || !_tiaService.HasOpenProject)
+            {
+                MessageBox.Show("Önce açık bir TIA Portal projesi olmalıdır.", "Proje Yok", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            try
+            {
+                string output = _tiaService.GetProjectPlcSoftwareSummary();
+                ShowCopyableOutputWindow("TIA Portal PLC Tag & Block Özeti", output);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"PLC yazılım bilgisi okunurken hata:\n{ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void DumpDeviceItems(DeviceItem item, int depth)
+        {
+            if (item == null) return;
+            string indent = new string(' ', depth * 2);
+            var sc = item.GetService<SoftwareContainer>();
+            string swType = sc != null && sc.Software != null ? sc.Software.GetType().Name : "null";
+            System.Diagnostics.Debug.WriteLine($"{indent}- Item: '{item.Name}' | Type: {item.GetType().Name} | Software: {swType}");
+
+            if (item.DeviceItems != null)
+            {
+                foreach (DeviceItem child in item.DeviceItems)
+                    DumpDeviceItems(child, depth + 1);
+            }
+        }
+
+        private List<PlcTagRowModel> _currentPlcTags = new List<PlcTagRowModel>();
+
+        private List<DataBlockFieldModel> _currentDbFields = new List<DataBlockFieldModel>();
+
     }
 }
