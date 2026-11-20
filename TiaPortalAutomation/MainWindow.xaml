@@ -1,0 +1,277 @@
+﻿<Window x:Class="TiaPortalAutomation.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="TIA Portal V21 Automation" Height="560" Width="900"
+        WindowStartupLocation="CenterScreen"
+        Background="#121417" Foreground="#E4E6EB"
+        Closing="Window_Closing">
+
+    <Window.Resources>
+        <!-- Kart Stili -->
+        <Style x:Key="ActionCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="#1C1F24"/>
+            <Setter Property="BorderBrush" Value="#2D323B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="24"/>
+        </Style>
+
+        <!-- Birincil Buton Stili -->
+        <Style x:Key="PrimaryButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#009999"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Padding" Value="16,10"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#00B3B3"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Background" Value="#2D323B"/>
+                                <Setter Property="Foreground" Value="#6C757D"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- TextBox Stili -->
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#121417"/>
+            <Setter Property="Foreground" Value="#E4E6EB"/>
+            <Setter Property="BorderBrush" Value="#2D323B"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="30">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Üst Başlık -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,24">
+            <Grid>
+                <StackPanel>
+                    <TextBlock Text="TIA PORTAL V21 AUTOMATION" FontSize="22" FontWeight="Bold" Foreground="#00B3B3"/>
+                    <TextBlock Text="Openness API ile otomatik proje oluşturma ve yapılandırma" 
+                               FontSize="13" Foreground="#9AA0A6" Margin="0,4,0,0"/>
+                </StackPanel>
+
+                <!-- TIA Portal UI Görünürlük Seçeneği -->
+                <CheckBox x:Name="ChkWithUi" Content="TIA Portal Arayüzünü Göster" 
+                          HorizontalAlignment="Right" VerticalAlignment="Center"
+                          Foreground="#B0B3B8" FontSize="13"/>
+            </Grid>
+        </StackPanel>
+
+        <!-- EKRAN 1: Proje Seçim / Oluşturma Ekranı -->
+        <Grid x:Name="ProjectSelectionView" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="24"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- SOL KART: Yeni Proje Oluştur -->
+            <Border Grid.Column="0" Style="{StaticResource ActionCardStyle}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Yeni Proje Oluştur" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+                        <TextBlock Text="Sıfırdan boş bir TIA Portal V21 projesi oluşturur ve çalışma alanına yükler." 
+                                   TextWrapping="Wrap" FontSize="12.5" Foreground="#9AA0A6" Margin="0,6,0,20"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Text="Proje Adı" FontSize="12" Foreground="#B0B3B8" Margin="0,0,0,6"/>
+                        <TextBox x:Name="TxtNewProjectName" Text="OtomasyonProjesi_V21" Margin="0,0,0,16"/>
+
+                        <TextBlock Text="Hedef Klasör Yolu" FontSize="12" Foreground="#B0B3B8" Margin="0,0,0,6"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="TxtTargetFolder" Grid.Column="0" IsReadOnly="True" Text="C:\TiaProjects"/>
+                            <Button x:Name="BtnBrowseFolder" Grid.Column="2" Content="Gözat..." 
+                                    Padding="12,8" Background="#2D323B" Foreground="White" BorderThickness="0"
+                                    Cursor="Hand" Click="BtnBrowseFolder_Click"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <Button x:Name="BtnCreateProject" Grid.Row="2" Content="Yeni Proje Oluştur ve Aç" 
+                            Style="{StaticResource PrimaryButtonStyle}" Margin="0,20,0,0"
+                            Click="BtnCreateProject_Click"/>
+                </Grid>
+            </Border>
+
+            <!-- SAĞ KART: Mevcut Proje Aç -->
+            <Border Grid.Column="2" Style="{StaticResource ActionCardStyle}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Mevcut Projeyi Aç" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+                        <TextBlock Text="Bilgisayarınızdaki mevcut bir .ap21 proje dosyasını seçerek üzerinde değişiklik yapın." 
+                                   TextWrapping="Wrap" FontSize="12.5" Foreground="#9AA0A6" Margin="0,6,0,20"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Text="Proje Dosyası (.ap21)" FontSize="12" Foreground="#B0B3B8" Margin="0,0,0,6"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="TxtExistingProjectPath" Grid.Column="0" IsReadOnly="True" 
+                                     Text="" ToolTip="Açılacak .ap21 dosyasını seçin"/>
+                            <Button x:Name="BtnBrowseProject" Grid.Column="2" Content="Dosya Seç" 
+                                    Padding="12,8" Background="#2D323B" Foreground="White" BorderThickness="0"
+                                    Cursor="Hand" Click="BtnBrowseProject_Click"/>
+                        </Grid>
+
+                        <Border Background="#16191D" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,16,0,0">
+                            <TextBlock Text="Not: Proje ilk kez Openness üzerinden açılıyorsa TIA Portal güvenlik onay penceresi çıkaracaktır. 'Yes to all' seçeneğini onaylayın."
+                                       TextWrapping="Wrap" FontSize="11.5" Foreground="#8A9199"/>
+                        </Border>
+                    </StackPanel>
+
+                    <Button x:Name="BtnOpenProject" Grid.Row="2" Content="Mevcut Projeyi Aç" 
+                            Style="{StaticResource PrimaryButtonStyle}" Margin="0,20,0,0"
+                            Click="BtnOpenProject_Click"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- EKRAN 2: Proje Çalışma Alanı (Cihaz Excel Otomasyonu) -->
+        <Border x:Name="WorkspaceView" Grid.Row="1" Visibility="Collapsed" Style="{StaticResource ActionCardStyle}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Proje Bilgi ve Geri Dönüş -->
+                <Grid Grid.Row="0" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock x:Name="TxtActiveProjectTitle" Text="Aktif Proje: -" FontSize="18" FontWeight="Bold" Foreground="#00B3B3"/>
+                        <TextBlock x:Name="TxtActiveProjectPath" Text="Konum: -" FontSize="12" Foreground="#9AA0A6" Margin="0,2,0,0"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button x:Name="BtnReadTypeIds" Content="TypeIdentifier Oku" Margin="0,0,8,0"
+                                Padding="12,7" Background="#2D323B" Foreground="#00B3B3" BorderThickness="0" Cursor="Hand"
+                                Click="BtnReadTypeIds_Click"/>
+                        <Button x:Name="BtnCloseProject" Content="Projeyi Kapat"
+                                Padding="14,7" Background="#2D323B" Foreground="White" BorderThickness="0" Cursor="Hand"
+                                Click="BtnCloseProject_Click"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Excel Dosya Seçimi ve Şablon Butonları -->
+                <Grid Grid.Row="1" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBox x:Name="TxtExcelPath" Grid.Column="0" IsReadOnly="True" Text="" ToolTip="Cihaz listesi içeren .xlsx dosyası"/>
+                    <Button x:Name="BtnBrowseExcel" Grid.Column="2" Content="Excel Seç" Padding="12,8"
+                            Background="#2D323B" Foreground="White" BorderThickness="0" Cursor="Hand" Click="BtnBrowseExcel_Click"/>
+                    <Button x:Name="BtnCreateTemplate" Grid.Column="4" Content="Örnek Şablon İndir" Padding="12,8"
+                            Background="#2D323B" Foreground="#00B3B3" BorderThickness="0" Cursor="Hand" Click="BtnCreateTemplate_Click"/>
+                    <Button x:Name="BtnAnalyzeExcel" Grid.Column="6" Content="Değişiklikleri Analiz Et" Style="{StaticResource PrimaryButtonStyle}"
+                            Padding="14,8" Click="BtnAnalyzeExcel_Click"/>
+                </Grid>
+
+                <!-- Fark Listesi Tablosu -->
+                <DataGrid x:Name="GridDiffs" Grid.Row="2" AutoGenerateColumns="False" IsReadOnly="True"
+                          Background="#16191D" Foreground="#E4E6EB" RowBackground="#16191D" AlternatingRowBackground="#1B1F24"
+                          BorderBrush="#2D323B" BorderThickness="1" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#262B33"
+                          HeadersVisibility="Column">
+                    <DataGrid.ColumnHeaderStyle>
+                        <Style TargetType="DataGridColumnHeader">
+                            <Setter Property="Background" Value="#22262E"/>
+                            <Setter Property="Foreground" Value="#E4E6EB"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="Padding" Value="10,8"/>
+                            <Setter Property="BorderBrush" Value="#2D323B"/>
+                            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                        </Style>
+                    </DataGrid.ColumnHeaderStyle>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="145"/>
+                        <DataGridTextColumn Header="Cihaz Adı" Binding="{Binding DeviceName}" Width="160"/>
+                        <DataGridTextColumn Header="Sipariş Kodu (MLFB)" Binding="{Binding OrderNumber}" Width="190"/>
+                        <DataGridTextColumn Header="Sürüm" Binding="{Binding Version}" Width="90"/>
+                        <DataGridTextColumn Header="Ağ / Subnet" Binding="{Binding SubnetName}" Width="140"/>
+                        <DataGridTextColumn Header="IP Adresi" Binding="{Binding IpAddress}" Width="*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <!-- Silinen Satır Uyarısı ve Uygula Butonu -->
+                <Grid Grid.Row="3" Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border x:Name="RemovedWarningPanel" Grid.Column="0" Visibility="Collapsed"
+                            Background="#2A2118" BorderBrush="#8A5A1E" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock x:Name="TxtRemovedSummary" Text="Excel'den çıkarılan satırlar tespit edildi." Foreground="#F5B041" FontWeight="SemiBold" FontSize="12"/>
+                            <CheckBox x:Name="ChkDeleteRemovedDevices" Content="İşaretlenirse bu cihazlar TIA Portal projesinden de silinir (işaretsiz bırakılırsa görmezden gelinir)."
+                                      Foreground="#E4E6EB" FontSize="12" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Button x:Name="BtnApplyChanges" Grid.Column="1" Content="Değişiklikleri Projeye Uygula"
+                            Style="{StaticResource PrimaryButtonStyle}" IsEnabled="False" Click="BtnApplyChanges_Click"/>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Alt Durum Çubuğu -->
+        <Border Grid.Row="2" Background="#1C1F24" BorderBrush="#2D323B" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,20,0,0">
+            <Grid>
+                <TextBlock x:Name="TxtStatus" Text="Hazır. İşlem seçin." FontSize="12.5" Foreground="#B0B3B8" VerticalAlignment="Center"/>
+                <ProgressBar x:Name="ProgressLoading" IsIndeterminate="True" Width="140" Height="6" 
+                             HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"
+                             Foreground="#00B3B3" Background="#121417" BorderThickness="0"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
