@@ -1,4 +1,5 @@
 ﻿using ClosedXML.Excel;
+using DocumentFormat.OpenXml.Drawing;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -19,31 +20,95 @@ namespace TiaPortalAutomation.Services
         /// </summary>
         public void CreateSampleTemplate(string filePath)
         {
-            using (var workbook = new XLWorkbook())
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("Geçerli bir dosya yolu belirtilmelidir.", nameof(filePath));
+
+            using (var wb = new XLWorkbook())
             {
-                var ws = workbook.Worksheets.Add(DefaultSheetName);
+                // 1. Devices Sayfası
+                var wsDevices = wb.Worksheets.Add("Devices");
+                string[] deviceHeaders = { "DeviceName", "OrderNumber", "Version", "SubnetName", "IpAddress", "SubnetMask", "Comment" };
+                WriteHeaderRow(wsDevices, deviceHeaders);
 
-                ws.Cell(1, 1).Value = "DeviceName";
-                ws.Cell(1, 2).Value = "OrderNumber";
-                ws.Cell(1, 3).Value = "Version";
-                ws.Cell(1, 4).Value = "SubnetName";
-                ws.Cell(1, 5).Value = "IpAddress";
+                wsDevices.Cell(2, 1).Value = "PLC_Hat1";
+                wsDevices.Cell(2, 2).Value = "6ES7 511-1AK02-0AB0";
+                wsDevices.Cell(2, 3).Value = "V2.9";
+                wsDevices.Cell(2, 4).Value = "PN_Network_1";
+                wsDevices.Cell(2, 5).Value = "192.168.0.10";
+                wsDevices.Cell(2, 6).Value = "255.255.255.0";
+                wsDevices.Cell(2, 7).Value = "Ana hat kontrol CPU";
+                wsDevices.Columns().AdjustToContents();
 
-                var headerRange = ws.Range(1, 1, 1, 5);
-                headerRange.Style.Font.Bold = true;
-                headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
-                headerRange.Style.Font.FontColor = XLColor.White;
+                // 2. PlcTags Sayfası
+                var wsTags = wb.Worksheets.Add("PlcTags");
+                string[] tagHeaders = { "PlcDeviceName", "TagTableName", "TagName", "DataType", "LogicalAddress", "Comment" };
+                WriteHeaderRow(wsTags, tagHeaders);
 
-                // Örnek satırlar (Kendi donanım sipariş kodlarına göre güncelleyebilirsin)
-                ws.Cell(2, 1).Value = "PLC_Hat1";
-                ws.Cell(2, 2).Value = "6ES7 511-1AK02-0AB0";
-                ws.Cell(2, 3).Value = "V2.9";
-                ws.Cell(2, 4).Value = "PN_Network_1";
-                ws.Cell(2, 5).Value = "192.168.0.10";
+                wsTags.Cell(2, 1).Value = "PLC_Hat1";
+                wsTags.Cell(2, 2).Value = "Default tag table";
+                wsTags.Cell(2, 3).Value = "Start_Button";
+                wsTags.Cell(2, 4).Value = "Bool";
+                wsTags.Cell(2, 5).Value = "%I0.0";
+                wsTags.Cell(2, 6).Value = "Hat başlatma butonu";
 
-                ws.Columns().AdjustToContents();
-                workbook.SaveAs(filePath);
+                wsTags.Cell(3, 1).Value = "PLC_Hat1";
+                wsTags.Cell(3, 2).Value = "Default tag table";
+                wsTags.Cell(3, 3).Value = "Motor_Run";
+                wsTags.Cell(3, 4).Value = "Bool";
+                wsTags.Cell(3, 5).Value = "%Q0.0";
+                wsTags.Cell(3, 6).Value = "Ana motor çıkışı";
+
+                wsTags.Cell(4, 1).Value = "PLC_Hat1";
+                wsTags.Cell(4, 2).Value = "Hat1_Tags";
+                wsTags.Cell(4, 3).Value = "Line_Speed";
+                wsTags.Cell(4, 4).Value = "Real";
+                wsTags.Cell(4, 5).Value = "%MD20";
+                wsTags.Cell(4, 6).Value = "Hat hızı (m/dk)";
+                wsDevices.Columns().AdjustToContents();
+                wsTags.Columns().AdjustToContents();
+
+                // 3. DataBlocks Sayfası
+                var wsDb = wb.Worksheets.Add("DataBlocks");
+                string[] dbHeaders = { "PlcDeviceName", "BlockName", "FieldName", "DataType", "InitialValue", "Comment" };
+                WriteHeaderRow(wsDb, dbHeaders);
+
+                wsDb.Cell(2, 1).Value = "PLC_Hat1";
+                wsDb.Cell(2, 2).Value = "DB_Process";
+                wsDb.Cell(2, 3).Value = "TargetSpeed";
+                wsDb.Cell(2, 4).Value = "Real";
+                wsDb.Cell(2, 5).Value = "0.0";
+                wsDb.Cell(2, 6).Value = "Hedef hız değeri";
+
+                wsDb.Cell(3, 1).Value = "PLC_Hat1";
+                wsDb.Cell(3, 2).Value = "DB_Process";
+                wsDb.Cell(3, 3).Value = "BatchCount";
+                wsDb.Cell(3, 4).Value = "Int";
+                wsDb.Cell(3, 5).Value = "0";
+                wsDb.Cell(3, 6).Value = "Üretim parti sayacı";
+                wsDb.Columns().AdjustToContents();
+                wsDb.Columns().AdjustToContents();
+
+                string directory = System.IO.Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrWhiteSpace(directory) && !Directory.Exists(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                wb.SaveAs(filePath);
             }
+        }
+
+        private static void WriteHeaderRow(IXLWorksheet ws, string[] headers)
+        {
+            for (int col = 1; col <= headers.Length; col++)
+            {
+                ws.Cell(1, col).Value = headers[col - 1];
+            }
+
+            var headerRange = ws.Range(1, 1, 1, headers.Length);
+            headerRange.Style.Font.Bold = true;
+            headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E78");
+            headerRange.Style.Font.FontColor = XLColor.White;
         }
 
         /// <summary>
@@ -74,13 +139,23 @@ namespace TiaPortalAutomation.Services
 
                 for (int r = headerRow + 1; r <= lastRow; r++)
                 {
+                    string subnetMask = GetCellText(ws, r, colMap, "subnetmask", "mask", "altmaske");
+                    if (string.IsNullOrWhiteSpace(subnetMask))
+                    {
+                        subnetMask = "255.255.255.0";
+                    }
+
+                    string comment = GetCellText(ws, r, colMap, "comment", "aciklama", "yorum", "note");
+
                     var row = new DeviceRowModel
                     {
                         DeviceName = GetCellText(ws, r, colMap, "devicename", "cihazadi", "name"),
                         OrderNumber = GetCellText(ws, r, colMap, "ordernumber", "sipariskodu", "mlfb"),
                         Version = GetCellText(ws, r, colMap, "version", "surum", "firmware"),
                         SubnetName = GetCellText(ws, r, colMap, "subnetname", "subnet", "network", "ag"),
-                        IpAddress = GetCellText(ws, r, colMap, "ipaddress", "ip", "ipadresi")
+                        IpAddress = GetCellText(ws, r, colMap, "ipaddress", "ip", "ipadresi"),
+                        SubnetMask = subnetMask,
+                        Comment = comment
                     };
 
                     if (row.IsEmptyRow)
@@ -176,7 +251,7 @@ namespace TiaPortalAutomation.Services
 
         public string GetSnapshotFilePath(string projectPathOrName, string excelPath = null)
         {
-            string appDataDir = Path.Combine(
+            string appDataDir = System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "TiaPortalAutomation",
                 "Snapshots");
@@ -184,7 +259,7 @@ namespace TiaPortalAutomation.Services
             Directory.CreateDirectory(appDataDir);
 
             string safeKey = SanitizeFileName($"{projectPathOrName}_{DefaultSheetName}");
-            return Path.Combine(appDataDir, $"{safeKey}.json");
+            return System.IO.Path.Combine(appDataDir, $"{safeKey}.json");
         }
 
         public List<DeviceRowModel> LoadSnapshot(string snapshotPath)
@@ -255,11 +330,178 @@ namespace TiaPortalAutomation.Services
 
         private static string SanitizeFileName(string name)
         {
-            foreach (char c in Path.GetInvalidFileNameChars())
+            foreach (char c in System.IO.Path.GetInvalidFileNameChars())
             {
                 name = name.Replace(c, '_');
             }
             return name;
+        }
+
+        public List<PlcTagRowModel> ReadPlcTagsFromExcel(string filePath)
+        {
+            var result = new List<PlcTagRowModel>();
+            if (string.IsNullOrWhiteSpace(filePath) || !System.IO.File.Exists(filePath))
+                return result;
+
+            using (var wb = new XLWorkbook(filePath))
+            {
+                var ws = wb.Worksheets.FirstOrDefault(w =>
+                    string.Equals(w.Name.Trim(), "PlcTags", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(w.Name.Trim(), "Tags", StringComparison.OrdinalIgnoreCase));
+                if (ws == null)
+                    return result;
+
+                var range = ws.RangeUsed();
+                if (range == null)
+                    return result;
+
+                int firstRow = range.FirstRow().RowNumber();
+                int lastRow = range.LastRow().RowNumber();
+
+                int colPlc = FindCol(ws, firstRow, "PlcDeviceName", "DeviceName", "PLC");
+                int colTable = FindCol(ws, firstRow, "TagTableName", "TableName", "TagTable");
+                int colTag = FindCol(ws, firstRow, "TagName", "Name");
+                int colType = FindCol(ws, firstRow, "DataType", "Type");
+                int colAddr = FindCol(ws, firstRow, "LogicalAddress", "Address");
+                int colComment = FindCol(ws, firstRow, "Comment", "Description");
+
+                for (int r = firstRow + 1; r <= lastRow; r++)
+                {
+                    string plcName = CellStr(ws, r, colPlc);
+                    string tagName = CellStr(ws, r, colTag);
+                    string logicalAddr = CellStr(ws, r, colAddr);
+
+                    if (string.IsNullOrWhiteSpace(plcName) &&
+                        string.IsNullOrWhiteSpace(tagName) &&
+                        string.IsNullOrWhiteSpace(logicalAddr))
+                    {
+                        continue;
+                    }
+
+                    string tableName = CellStr(ws, r, colTable);
+                    string dataType = CellStr(ws, r, colType);
+                    string comment = CellStr(ws, r, colComment);
+
+                    result.Add(new PlcTagRowModel
+                    {
+                        PlcDeviceName = plcName,
+                        TagTableName = string.IsNullOrWhiteSpace(tableName) ? "Default tag table" : tableName,
+                        TagName = tagName,
+                        DataType = string.IsNullOrWhiteSpace(dataType) ? "Bool" : dataType,
+                        LogicalAddress = logicalAddr,
+                        Comment = comment
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        public List<DataBlockFieldModel> ReadDataBlockFieldsFromExcel(string filePath)
+        {
+            var result = new List<DataBlockFieldModel>();
+            if (string.IsNullOrWhiteSpace(filePath) || !System.IO.File.Exists(filePath))
+                return result;
+
+            using (var wb = new XLWorkbook(filePath))
+            {
+                var ws = wb.Worksheets.FirstOrDefault(w =>
+                    string.Equals(w.Name.Trim(), "DataBlocks", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(w.Name.Trim(), "DB", StringComparison.OrdinalIgnoreCase));
+                if (ws == null)
+                    return result;
+
+                var range = ws.RangeUsed();
+                if (range == null)
+                    return result;
+
+                int firstRow = range.FirstRow().RowNumber();
+                int lastRow = range.LastRow().RowNumber();
+
+                int colPlc = FindCol(ws, firstRow, "PlcDeviceName", "DeviceName", "PLC");
+                int colBlock = FindCol(ws, firstRow, "BlockName", "DbName", "Block");
+                int colField = FindCol(ws, firstRow, "FieldName", "Name", "Variable");
+                int colType = FindCol(ws, firstRow, "DataType", "Type");
+                int colInit = FindCol(ws, firstRow, "InitialValue", "StartValue");
+                int colComment = FindCol(ws, firstRow, "Comment", "Description");
+
+                for (int r = firstRow + 1; r <= lastRow; r++)
+                {
+                    string plcName = CellStr(ws, r, colPlc);
+                    string blockName = CellStr(ws, r, colBlock);
+                    string fieldName = CellStr(ws, r, colField);
+
+                    if (string.IsNullOrWhiteSpace(plcName) &&
+                        string.IsNullOrWhiteSpace(blockName) &&
+                        string.IsNullOrWhiteSpace(fieldName))
+                    {
+                        continue;
+                    }
+
+                    string dataType = CellStr(ws, r, colType);
+                    string initVal = CellStr(ws, r, colInit);
+                    string comment = CellStr(ws, r, colComment);
+
+                    result.Add(new DataBlockFieldModel
+                    {
+                        PlcDeviceName = plcName,
+                        BlockName = string.IsNullOrWhiteSpace(blockName) ? "DB_Process" : blockName,
+                        FieldName = fieldName,
+                        DataType = string.IsNullOrWhiteSpace(dataType) ? "Real" : dataType,
+                        InitialValue = initVal,
+                        Comment = comment
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        private static int FindCol(IXLWorksheet ws, int headerRow, params string[] names)
+        {
+            int lastCol = ws.LastColumnUsed() != null ? ws.LastColumnUsed().ColumnNumber() : 0;
+            for (int c = 1; c <= lastCol; c++)
+            {
+                string header = ws.Cell(headerRow, c).GetString().Trim();
+                foreach (string n in names)
+                {
+                    if (string.Equals(header, n, StringComparison.OrdinalIgnoreCase))
+                        return c;
+                }
+            }
+            return -1;
+        }
+
+        private static string CellStr(IXLWorksheet ws, int row, int col)
+        {
+            return col > 0 ? ws.Cell(row, col).GetString().Trim() : string.Empty;
+        }
+
+        private static string GetByHeader(IXLWorksheet ws, int row, IDictionary<string, int> headers, params string[] keys)
+        {
+            foreach (string key in keys)
+            {
+                int col;
+                if (headers.TryGetValue(key, out col))
+                {
+                    return ws.Cell(row, col).GetString().Trim();
+                }
+            }
+
+            return string.Empty;
+        }
+
+        private static IXLWorksheet FindWorksheet(XLWorkbook wb, params string[] candidateNames)
+        {
+            foreach (string candidate in candidateNames)
+            {
+                var match = wb.Worksheets.FirstOrDefault(w =>
+                    string.Equals(w.Name?.Trim(), candidate, StringComparison.OrdinalIgnoreCase));
+                if (match != null)
+                    return match;
+            }
+
+            return null;
         }
     }
 }

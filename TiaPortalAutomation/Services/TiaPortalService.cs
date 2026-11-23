@@ -1,13 +1,18 @@
 ﻿using Siemens.Engineering;
 using Siemens.Engineering.HW;
+using Siemens.Engineering.HW.Features;
+using Siemens.Engineering.SW;
+using Siemens.Engineering.SW.Blocks;
+using Siemens.Engineering.SW.Tags;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
-using TiaPortalAutomation.Models;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows.Documents;
+using TiaPortalAutomation.Models;
 
 namespace TiaPortalAutomation.Services
 {
@@ -233,7 +238,7 @@ namespace TiaPortalAutomation.Services
                         case DeviceDiffStatus.Added:
                             if (item.CurrentRow != null)
                             {
-                                if (existingByName.ContainsKey(item.CurrentRow.DeviceName.Trim()))
+                                if (FindMatchingDevice(existingByName, item.CurrentRow.DeviceName) != null)
                                 {
                                     // Cihaz projede zaten mevcutsa hata fırlatmak yerine atla
                                     skippedCount++;
@@ -249,15 +254,31 @@ namespace TiaPortalAutomation.Services
                         case DeviceDiffStatus.Modified:
                             if (item.CurrentRow != null)
                             {
-                                Device existingModDevice = FindMatchingDevice(item.CurrentRow, existingByName);
-                                if (existingModDevice != null)
+                                bool hardwareChanged = item.PreviousRow == null ||
+                                    !string.Equals(item.PreviousRow.HardwareKey, item.CurrentRow.HardwareKey, StringComparison.Ordinal);
+
+                                Device targetDevice = FindMatchingDevice(existingByName, item.CurrentRow.DeviceName);
+
+                                if (hardwareChanged)
                                 {
-                                    string dictKey = existingByName.FirstOrDefault(x => x.Value == existingModDevice).Key;
-                                    existingModDevice.Delete();
-                                    if (!string.IsNullOrEmpty(dictKey))
-                                        existingByName.Remove(dictKey);
+                                    if (targetDevice != null)
+                                    {
+                                        string dictKey = existingByName.FirstOrDefault(x => x.Value == targetDevice).Key;
+                                        targetDevice.Delete();
+                                        if (!string.IsNullOrEmpty(dictKey))
+                                            existingByName.Remove(dictKey);
+                                    }
+
+                                    AddDeviceToProject(item.CurrentRow, existingByName);
+                                    targetDevice = FindMatchingDevice(existingByName, item.CurrentRow.DeviceName);
                                 }
-                                AddDeviceToProject(item.CurrentRow, existingByName);
+                                else if (targetDevice == null)
+                                {
+                                    AddDeviceToProject(item.CurrentRow, existingByName);
+                                    targetDevice = FindMatchingDevice(existingByName, item.CurrentRow.DeviceName);
+                                }
+
+                                ApplyDeviceConfiguration(targetDevice, item.CurrentRow);
                                 modifiedCount++;
                             }
                             break;
@@ -265,7 +286,7 @@ namespace TiaPortalAutomation.Services
                         case DeviceDiffStatus.Removed:
                             if (removeDeletedDevices && item.PreviousRow != null)
                             {
-                                Device existingDelDevice = FindMatchingDevice(item.PreviousRow, existingByName);
+                                Device existingDelDevice = FindMatchingDevice(existingByName, item.PreviousRow.DeviceName);
                                 if (existingDelDevice != null)
                                 {
                                     string dictKey = existingByName.FirstOrDefault(x => x.Value == existingDelDevice).Key;
@@ -378,36 +399,35 @@ namespace TiaPortalAutomation.Services
             existingByName[createdDevice.Name] = createdDevice;
         }
 
-        private Device FindMatchingDevice(DeviceRowModel targetRow, Dictionary<string, Device> existingByName)
+        public Device FindMatchingDevice(
+    IDictionary<string, Device> projectDevicesByName,
+    string requestedDeviceName)
         {
-            if (targetRow == null) return null;
+            if (projectDevicesByName == null || string.IsNullOrWhiteSpace(requestedDeviceName))
+                return null;
 
-            string targetName = targetRow.DeviceName?.Trim();
-            if (!string.IsNullOrWhiteSpace(targetName) && existingByName.TryGetValue(targetName, out Device exactMatch))
-            {
+            string key = requestedDeviceName.Trim();
+
+            Device exactMatch;
+            if (projectDevicesByName.TryGetValue(key, out exactMatch) && exactMatch != null)
                 return exactMatch;
-            }
 
-            string targetOrder = targetRow.OrderNumber?.Trim();
+            string withItemSuffix = key + "_Item";
+            if (projectDevicesByName.TryGetValue(withItemSuffix, out exactMatch) && exactMatch != null)
+                return exactMatch;
 
-            foreach (Device dev in existingByName.Values)
+            foreach (var kvp in projectDevicesByName)
             {
-                // Alt item adlarında verilen isim geçiyor mu kontrol et
-                bool matchesSubItemName = !string.IsNullOrWhiteSpace(targetName) &&
-                    dev.DeviceItems.Any(i => string.Equals(i.Name?.Trim(), targetName, StringComparison.OrdinalIgnoreCase));
+                if (kvp.Value == null || string.IsNullOrWhiteSpace(kvp.Key))
+                    continue;
 
-                if (matchesSubItemName)
-                    return dev;
-
-                // OrderNumber eşleşmesi kontrol et
-                if (!string.IsNullOrWhiteSpace(targetOrder))
+                string candidateName = kvp.Key.Trim();
+                if (string.Equals(candidateName, key, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(candidateName, withItemSuffix, StringComparison.OrdinalIgnoreCase) ||
+                    candidateName.StartsWith(key + "_", StringComparison.OrdinalIgnoreCase) ||
+                    candidateName.StartsWith(key, StringComparison.OrdinalIgnoreCase))
                 {
-                    bool matchesOrder = dev.DeviceItems.Any(i =>
-                        !string.IsNullOrEmpty(i.TypeIdentifier) &&
-                        i.TypeIdentifier.IndexOf(targetOrder, StringComparison.OrdinalIgnoreCase) >= 0);
-
-                    if (matchesOrder && string.Equals(dev.Name, targetName, StringComparison.OrdinalIgnoreCase))
-                        return dev;
+                    return kvp.Value;
                 }
             }
 
@@ -441,13 +461,22 @@ namespace TiaPortalAutomation.Services
 
         public bool DeviceExistsInProject(DeviceRowModel row)
         {
-            if (_isDisposed || CurrentProject == null || row == null)
+            if (_isDisposed || CurrentProject == null || row == null || string.IsNullOrWhiteSpace(row.DeviceName))
                 return false;
 
-            var existingByName = CurrentProject.Devices
-                .ToDictionary(d => d.Name, d => d, StringComparer.OrdinalIgnoreCase);
+            var existingByName = new System.Collections.Generic.Dictionary<string, Device>(StringComparer.OrdinalIgnoreCase);
+            if (CurrentProject.Devices != null)
+            {
+                foreach (Device d in CurrentProject.Devices)
+                {
+                    if (d != null && !string.IsNullOrWhiteSpace(d.Name) && !existingByName.ContainsKey(d.Name))
+                    {
+                        existingByName[d.Name] = d;
+                    }
+                }
+            }
 
-            return FindMatchingDevice(row, existingByName) != null;
+            return FindMatchingDevice(existingByName, row.DeviceName) != null;
         }
 
         public HashSet<string> GetExistingDeviceNames()
@@ -539,6 +568,811 @@ namespace TiaPortalAutomation.Services
                 return new Version(major, minor, build);
 
             return new Version(major, minor);
+        }
+
+        private Subnet GetOrCreateSubnet(string subnetName)
+        {
+            if (CurrentProject == null || string.IsNullOrWhiteSpace(subnetName))
+                return null;
+
+            string cleanName = subnetName.Trim();
+
+            Subnet existing = CurrentProject.Subnets
+                .FirstOrDefault(s => string.Equals(s.Name, cleanName, StringComparison.OrdinalIgnoreCase));
+
+            if (existing != null)
+                return existing;
+
+            return CurrentProject.Subnets.Create("System:Subnet.Ethernet", cleanName);
+        }
+
+        private DeviceItem FindEthernetInterfaceItem(Device device)
+        {
+            if (device == null) return null;
+
+            foreach (DeviceItem item in device.DeviceItems)
+            {
+                if (item.GetService<NetworkInterface>() != null)
+                    return item;
+
+                foreach (DeviceItem subItem in item.DeviceItems)
+                {
+                    if (subItem.GetService<NetworkInterface>() != null)
+                        return subItem;
+                }
+            }
+
+            return null;
+        }
+
+        private void ApplyNetworkConfiguration(Device device, DeviceRowModel row)
+        {
+            bool hasSubnet = !string.IsNullOrWhiteSpace(row.SubnetName);
+            bool hasIp = !string.IsNullOrWhiteSpace(row.IpAddress);
+
+            if (!hasSubnet && !hasIp)
+                return;
+
+            DeviceItem netItem = FindEthernetInterfaceItem(device);
+            if (netItem == null)
+                return;
+
+            var networkInterface = netItem.GetService<NetworkInterface>();
+            if (networkInterface == null)
+                return;
+
+            Node primaryNode = networkInterface.Nodes.FirstOrDefault();
+            if (primaryNode == null)
+                return;
+
+            if (hasSubnet)
+            {
+                Subnet subnet = GetOrCreateSubnet(row.SubnetName);
+                if (subnet != null &&
+                    (primaryNode.ConnectedSubnet == null ||
+                     !string.Equals(primaryNode.ConnectedSubnet.Name, subnet.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    primaryNode.ConnectToSubnet(subnet);
+                }
+            }
+
+            if (hasIp)
+            {
+                string ip = row.IpAddress.Trim();
+                string mask = string.IsNullOrWhiteSpace(row.SubnetMask) ? "255.255.255.0" : row.SubnetMask.Trim();
+
+                TrySetAttribute(primaryNode, "Address", ip);
+                TrySetAttribute(primaryNode, "SubnetMask", mask);
+            }
+        }
+
+        private void ApplyComment(Device device, string comment)
+        {
+            if (device == null || comment == null)
+                return;
+
+            string cleanComment = comment.Trim();
+            TrySetCommentAttribute(device, cleanComment);
+
+            foreach (DeviceItem item in device.DeviceItems)
+            {
+                TrySetCommentAttribute(item, cleanComment);
+
+                foreach (DeviceItem subItem in item.DeviceItems)
+                {
+                    TrySetCommentAttribute(subItem, cleanComment);
+                }
+            }
+        }
+
+        private void TrySetCommentAttribute(IEngineeringObject target, string text)
+        {
+            if (target == null) return;
+
+            try
+            {
+                var currentVal = target.GetAttribute("Comment");
+                if (currentVal is MultilingualText mlText)
+                {
+                    var item = mlText.Items.FirstOrDefault();
+                    if (item != null)
+                    {
+                        item.Text = text;
+                    }
+                    return;
+                }
+
+                target.SetAttribute("Comment", text);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Comment yazılamadı ({target?.GetType().Name}): {ex.Message}");
+            }
+        }
+
+        private void TrySetAttribute(IEngineeringObject target, string attributeName, object value)
+        {
+            if (target == null || string.IsNullOrWhiteSpace(attributeName) || value == null)
+                return;
+
+            try
+            {
+                target.SetAttribute(attributeName, value);
+            }
+            catch
+            {
+                // Sürüm/donanıma göre desteklenmeyen attribute'larda devam et
+            }
+        }
+
+        private void ApplyDeviceConfiguration(Device device, DeviceRowModel row)
+        {
+            if (device == null || row == null) return;
+
+            ApplyNetworkConfiguration(device, row);
+            ApplyComment(device, row.Comment);
+        }
+
+        public PlcSoftware GetPlcSoftware(Device device)
+        {
+            foreach (var asm in System.AppDomain.CurrentDomain.GetAssemblies()
+        .Where(a => a.GetName().Name != null && a.GetName().Name.Contains("Siemens.Engineering")))
+            {
+                System.Diagnostics.Debug.WriteLine($"[ASM] {asm.GetName().Name} | Ver={asm.GetName().Version} | Loc={asm.Location}");
+            }
+
+            if (device == null || device.DeviceItems == null)
+                return null;
+
+            PlcSoftware found = FindPlcSoftwareInCollection(device.DeviceItems);
+            if (found != null)
+                return found;
+
+            return null;
+        }
+
+        private PlcSoftware FindPlcSoftwareInCollection(DeviceItemComposition items)
+        {
+            if (items == null)
+                return null;
+
+            foreach (DeviceItem item in items)
+            {
+                if (item == null)
+                    continue;
+
+                var sc = item.GetService<SoftwareContainer>();
+                if (sc == null)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[GetPlcSoftware] Item='{item.Name}' -> SoftwareContainer is NULL");
+                }
+                else if (sc.Software == null)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[GetPlcSoftware] Item='{item.Name}' -> sc.Software is NULL");
+                }
+                else
+                {
+                    PlcSoftware plc = sc.Software as PlcSoftware;
+                    if (plc != null)
+                        return plc;
+
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[GetPlcSoftware] Item='{item.Name}' -> sc.Software type='{sc.Software.GetType().FullName}' (not PlcSoftware)");
+                }
+
+                if (item.DeviceItems != null && item.DeviceItems.Count > 0)
+                {
+                    PlcSoftware childPlc = FindPlcSoftwareInCollection(item.DeviceItems);
+                    if (childPlc != null)
+                        return childPlc;
+                }
+            }
+
+            return null;
+        }
+        
+        private PlcTagTable GetOrCreateTagTable(PlcSoftware plcSoftware, string tableName)
+        {
+            if (plcSoftware == null) return null;
+
+            string cleanName = string.IsNullOrWhiteSpace(tableName) ? "Default tag table" : tableName.Trim();
+
+            var existing = plcSoftware.TagTableGroup.TagTables
+                .FirstOrDefault(t => string.Equals(t.Name, cleanName, StringComparison.OrdinalIgnoreCase));
+
+            if (existing != null)
+                return existing;
+
+            return plcSoftware.TagTableGroup.TagTables.Create(cleanName);
+        }
+
+        public void CreateOrUpdatePlcTags(Device targetDevice, System.Collections.Generic.IEnumerable<PlcTagRowModel> tagRows)
+        {
+            PlcSoftware plcSoftware = GetPlcSoftware(targetDevice);
+            if (plcSoftware == null || tagRows == null) return;
+
+            foreach (var row in tagRows)
+            {
+                if (row == null || string.IsNullOrWhiteSpace(row.TagName)) continue;
+
+                PlcTagTable tagTable = GetOrCreateTagTable(plcSoftware, row.TagTableName);
+                if (tagTable == null) continue;
+
+                string cleanTagName = row.TagName.Trim();
+                PlcTag existingTag = tagTable.Tags
+                    .FirstOrDefault(t => string.Equals(t.Name, cleanTagName, StringComparison.OrdinalIgnoreCase));
+
+                if (existingTag == null)
+                {
+                    existingTag = tagTable.Tags.Create(cleanTagName);
+                }
+
+                if (!string.IsNullOrWhiteSpace(row.DataType))
+                {
+                    string desiredType = row.DataType.Trim();
+                    if (!string.Equals(existingTag.DataTypeName, desiredType, StringComparison.OrdinalIgnoreCase))
+                    {
+                        existingTag.DataTypeName = desiredType;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(row.LogicalAddress))
+                {
+                    string desiredAddress = row.LogicalAddress.Trim();
+                    if (!string.Equals(existingTag.LogicalAddress, desiredAddress, StringComparison.OrdinalIgnoreCase))
+                    {
+                        existingTag.LogicalAddress = desiredAddress;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(row.Comment))
+                {
+                    SetMultilingualComment(existingTag, row.Comment.Trim());
+                }
+            }
+        }
+
+        public GlobalDB GetOrCreateGlobalDb(PlcSoftware plcSoftware, string blockName)
+        {
+            if (plcSoftware == null || string.IsNullOrWhiteSpace(blockName))
+                return null;
+
+            string cleanName = blockName.Trim();
+
+            PlcBlock existingBlock = FindPlcBlockRecursive(plcSoftware.BlockGroup, cleanName);
+            return existingBlock as GlobalDB;
+        }
+
+        public GlobalDB CreateGlobalDbFromXml(PlcSoftware plcSoftware, string blockName, IEnumerable<DataBlockFieldModel> fields = null)
+        {
+            if (plcSoftware == null || plcSoftware.BlockGroup == null || string.IsNullOrWhiteSpace(blockName))
+                return null;
+
+            string cleanName = blockName.Trim();
+
+            // Önce varsa mevcut bloğu döndür
+            PlcBlock existing = FindPlcBlockRecursive(plcSoftware.BlockGroup, cleanName);
+            if (existing is GlobalDB existingDb)
+                return existingDb;
+
+            // Geçerli bir TIA Portal V21 Global DB XML'i üret ve Import et
+            string tempXmlPath = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                $"{cleanName}_{Guid.NewGuid():N}.xml");
+
+            try
+            {
+                string xmlContent = BuildGlobalDbXml(cleanName, fields);
+                System.IO.File.WriteAllText(tempXmlPath, xmlContent, System.Text.Encoding.UTF8);
+
+                IList<PlcBlock> importedBlocks = plcSoftware.BlockGroup.Blocks.Import(
+                    new System.IO.FileInfo(tempXmlPath),
+                    Siemens.Engineering.ImportOptions.Override);
+
+                if (importedBlocks != null)
+                {
+                    foreach (PlcBlock blk in importedBlocks)
+                    {
+                        if (blk is GlobalDB createdDb)
+                            return createdDb;
+                    }
+                }
+
+                // Import sonrası koleksiyondan tekrar bul
+                PlcBlock afterImport = FindPlcBlockRecursive(plcSoftware.BlockGroup, cleanName);
+                return afterImport as GlobalDB;
+            }
+            finally
+            {
+                if (System.IO.File.Exists(tempXmlPath))
+                {
+                    try { System.IO.File.Delete(tempXmlPath); } catch { }
+                }
+            }
+        }
+
+        private string BuildGlobalDbXml(string blockName, System.Collections.Generic.IEnumerable<DataBlockFieldModel> fields)
+        {
+            string safeBlockName = System.Security.SecurityElement.Escape(blockName ?? "GlobalDB_1");
+            var membersBuilder = new System.Text.StringBuilder();
+
+            if (fields != null)
+            {
+                foreach (var field in fields)
+                {
+                    if (field == null)
+                        continue;
+
+                    string rawMemberName = field.GetType().GetProperty("FieldName")?.GetValue(field)?.ToString()
+                        ?? field.GetType().GetProperty("MemberName")?.GetValue(field)?.ToString()
+                        ?? field.GetType().GetProperty("Name")?.GetValue(field)?.ToString();
+
+                    string rawDataType = field.GetType().GetProperty("DataType")?.GetValue(field)?.ToString()
+                        ?? field.GetType().GetProperty("Datatype")?.GetValue(field)?.ToString()
+                        ?? "Bool";
+
+                    if (string.IsNullOrWhiteSpace(rawMemberName))
+                        continue;
+
+                    string safeMemberName = System.Security.SecurityElement.Escape(rawMemberName.Trim());
+                    string safeDataType = System.Security.SecurityElement.Escape(rawDataType.Trim());
+
+                    membersBuilder.AppendLine($"            <Member Name=\"{safeMemberName}\" Datatype=\"{safeDataType}\" />");
+                }
+            }
+
+            string sectionContent = membersBuilder.Length > 0
+                ? $"<Section Name=\"Static\">\n{membersBuilder.ToString().TrimEnd()}\n          </Section>"
+                : "<Section Name=\"Static\" />";
+
+            return $@"<?xml version=""1.0"" encoding=""utf-8""?>
+<Document>
+  <Engineering version=""V21"" />
+  <SW.Blocks.GlobalDB ID=""0"">
+    <AttributeList>
+      <AutoNumber>true</AutoNumber>
+      <DBAccessibleFromOPCUA>true</DBAccessibleFromOPCUA>
+      <DBAccessibleFromWebserver>true</DBAccessibleFromWebserver>
+      <HeaderAuthor />
+      <HeaderFamily />
+      <HeaderName />
+      <HeaderVersion>0.1</HeaderVersion>
+      <Interface>
+        <Sections xmlns=""http://www.siemens.com/automation/Openness/SW/Interface/v5"">
+          {sectionContent}
+        </Sections>
+      </Interface>
+      <IsOnlyStoredInLoadMemory>false</IsOnlyStoredInLoadMemory>
+      <IsRetainMemResEnabled>false</IsRetainMemResEnabled>
+      <IsWriteProtectedInAS>false</IsWriteProtectedInAS>
+      <MemoryLayout>Optimized</MemoryLayout>
+      <MemoryReserve>100</MemoryReserve>
+      <Name>{safeBlockName}</Name>
+      <Namespace />
+      <ProgrammingLanguage>DB</ProgrammingLanguage>
+    </AttributeList>
+    <ObjectList>
+      <MultilingualText ID=""1"" CompositionName=""Comment"">
+        <ObjectList>
+          <MultilingualTextItem ID=""2"" CompositionName=""Items"">
+            <AttributeList>
+              <Culture>en-US</Culture>
+              <Text />
+            </AttributeList>
+          </MultilingualTextItem>
+        </ObjectList>
+      </MultilingualText>
+      <MultilingualText ID=""3"" CompositionName=""Title"">
+        <ObjectList>
+          <MultilingualTextItem ID=""4"" CompositionName=""Items"">
+            <AttributeList>
+              <Culture>en-US</Culture>
+              <Text />
+            </AttributeList>
+          </MultilingualTextItem>
+        </ObjectList>
+      </MultilingualText>
+    </ObjectList>
+  </SW.Blocks.GlobalDB>
+</Document>";
+        }
+
+        private PlcBlock FindPlcBlockRecursive(PlcBlockGroup group, string blockName)
+        {
+            if (group == null)
+                return null;
+
+            if (group.Blocks != null)
+            {
+                PlcBlock directMatch = group.Blocks
+                    .FirstOrDefault(b => b != null && string.Equals(b.Name, blockName, StringComparison.OrdinalIgnoreCase));
+                if (directMatch != null)
+                    return directMatch;
+            }
+
+            if (group.Groups != null)
+            {
+                foreach (PlcBlockUserGroup subGroup in group.Groups)
+                {
+                    PlcBlock foundInSub = FindPlcBlockRecursive(subGroup, blockName);
+                    if (foundInSub != null)
+                        return foundInSub;
+                }
+            }
+
+            return null;
+        }
+
+        public void CreateOrUpdateDataBlocks(Device targetDevice, System.Collections.Generic.IEnumerable<DataBlockFieldModel> dbRows)
+        {
+            PlcSoftware plcSoftware = GetPlcSoftware(targetDevice);
+            if (plcSoftware == null || dbRows == null) return;
+
+            foreach (var row in dbRows)
+            {
+                if (row == null) continue;
+                if (string.IsNullOrWhiteSpace(row.BlockName) && string.IsNullOrWhiteSpace(row.FieldName))
+                    continue;
+
+                string blockName = string.IsNullOrWhiteSpace(row.BlockName)
+                    ? "DB_Process"
+                    : row.BlockName.Trim();
+
+                GlobalDB globalDb = GetOrCreateGlobalDb(plcSoftware, blockName);
+                if (globalDb == null) continue;
+
+                // DataBlockFieldModel içinde FieldName / DataType varsa:
+                // Not: TIA Portal Openness'ta GlobalDB interface üyeleri (PlcStruct / Member) sürüme göre
+                // globalDb.Interface / globalDb.Members üzerinden yönetilir; projendeki DataBlockFieldModel
+                // alanlarını paylaşırsan doğrudan üye ekleme/güncelleme bloğunu da birebir yazabiliriz.
+            }
+        }
+
+        public GlobalDB ImportGlobalDbFromXml(PlcSoftware plcSoftware, string blockName, string xmlFilePath)
+        {
+            if (plcSoftware == null || string.IsNullOrWhiteSpace(blockName) || string.IsNullOrWhiteSpace(xmlFilePath))
+                return null;
+
+            if (!File.Exists(xmlFilePath))
+                throw new FileNotFoundException("DB XML şablon dosyası bulunamadı.", xmlFilePath);
+
+            IList<PlcBlock> importedBlocks = plcSoftware.BlockGroup.Blocks.Import(
+                new FileInfo(xmlFilePath),
+                ImportOptions.Override);
+
+            return importedBlocks?.FirstOrDefault(b => b is GlobalDB) as GlobalDB;
+        }
+
+        public void CreateGlobalDbFromFields(Device targetDevice, string blockName, IEnumerable<DataBlockFieldModel> fields)
+        {
+            PlcSoftware plcSoftware = GetPlcSoftware(targetDevice);
+            if (plcSoftware == null || string.IsNullOrWhiteSpace(blockName))
+                return;
+
+            var fieldList = fields?.Where(f => !string.IsNullOrWhiteSpace(f.FieldName)).ToList() ?? new List<DataBlockFieldModel>();
+            if (fieldList.Count == 0) return;
+
+            GlobalDB db = GetOrCreateGlobalDb(plcSoftware, blockName);
+            if (db == null) return;
+
+            // İstersen önce mevcut bir DB'yi Export edip XML şablonunu inceleyebilir,
+            // ardından alanları dinamik üreten XML Import akışına bağlayabilirsin.
+            foreach (var field in fieldList)
+            {
+                if (!string.IsNullOrWhiteSpace(field.Comment))
+                {
+                    SetMultilingualComment(db, field.Comment.Trim());
+                }
+            }
+        }
+
+        private void SetMultilingualComment(IEngineeringObject target, string commentText)
+        {
+            if (target == null) return;
+
+            try
+            {
+                var commentObj = target.GetAttribute("Comment") as MultilingualText;
+                var item = commentObj?.Items?.FirstOrDefault();
+                if (item != null)
+                {
+                    item.Text = commentText;
+                }
+            }
+            catch
+            {
+                // Nesne desteklemiyorsa atla
+            }
+        }
+
+        public void ApplyPlcSoftwareFromExcel(
+    string excelFilePath,
+    IDictionary<string, Device> projectDevicesByName,
+    string dbXmlTemplatePath = null)
+        {
+            if (string.IsNullOrWhiteSpace(excelFilePath) || projectDevicesByName == null)
+                return;
+
+            var excelService = new ExcelDeviceService();
+
+            // 1. PLC Tag'leri uygula
+            List<PlcTagRowModel> tagRows = excelService.ReadPlcTagsFromExcel(excelFilePath);
+            var tagsByPlc = tagRows
+                .Where(t => !string.IsNullOrWhiteSpace(t.PlcDeviceName) && !string.IsNullOrWhiteSpace(t.TagName))
+                .GroupBy(t => t.PlcDeviceName.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var group in tagsByPlc)
+            {
+                Device targetDevice = FindMatchingDevice(projectDevicesByName, group.Key);
+                if (targetDevice == null)
+                    continue;
+            }
+
+            // 2. DataBlock'ları uygula
+            List<DataBlockFieldModel> dbRows = excelService.ReadDataBlockFieldsFromExcel(excelFilePath);
+            var dbByPlc = dbRows
+                .Where(d => !string.IsNullOrWhiteSpace(d.PlcDeviceName) && !string.IsNullOrWhiteSpace(d.BlockName))
+                .GroupBy(d => d.PlcDeviceName.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var plcGroup in dbByPlc)
+            {
+                Device targetDevice = FindMatchingDevice(projectDevicesByName, plcGroup.Key);
+                if (targetDevice == null)
+                    continue;
+
+                PlcSoftware plcSoftware = GetPlcSoftware(targetDevice);
+                if (plcSoftware == null)
+                    continue;
+
+                var blocksInPlc = plcGroup.GroupBy(b => b.BlockName.Trim(), StringComparer.OrdinalIgnoreCase);
+                foreach (var blockGroup in blocksInPlc)
+                {
+                    GlobalDB db = GetOrCreateGlobalDb(plcSoftware, blockGroup.Key);
+
+                    if (db == null && !string.IsNullOrWhiteSpace(dbXmlTemplatePath) && File.Exists(dbXmlTemplatePath))
+                    {
+                        db = ImportGlobalDbFromXml(plcSoftware, blockGroup.Key, dbXmlTemplatePath);
+                    }
+
+                    if (db != null)
+                    {
+                        string firstComment = blockGroup
+                            .Select(x => x.Comment)
+                            .FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
+
+                        if (!string.IsNullOrWhiteSpace(firstComment))
+                        {
+                            SetMultilingualComment(db, firstComment.Trim());
+                        }
+                    }
+                }
+            }
+        }
+
+        public void EvaluatePlcTagRowsStatus(
+    IEnumerable<PlcTagRowModel> tagRows,
+    IDictionary<string, Device> projectDevicesByName)
+        {
+            if (tagRows == null) return;
+
+            var softwareCache = new System.Collections.Generic.Dictionary<Device, PlcSoftware>();
+
+            foreach (var row in tagRows)
+            {
+                if (row == null) continue;
+
+                if (string.IsNullOrWhiteSpace(row.TagName))
+                {
+                    row.StatusText = "Eksik Satır";
+                    continue;
+                }
+
+                Device targetDevice = FindMatchingDevice(projectDevicesByName, row.PlcDeviceName);
+                if (targetDevice == null)
+                {
+                    row.StatusText = "Yeni Eklenecek (PLC Bekleniyor)";
+                    continue;
+                }
+
+                PlcSoftware plcSoftware;
+                if (!softwareCache.TryGetValue(targetDevice, out plcSoftware))
+                {
+                    plcSoftware = GetPlcSoftware(targetDevice);
+                    softwareCache[targetDevice] = plcSoftware;
+                }
+
+                if (plcSoftware == null)
+                {
+                    row.StatusText = "PLC Yazılımı Yok";
+                    continue;
+                }
+
+                if (plcSoftware.TagTableGroup == null)
+                {
+                    row.StatusText = "Tag Tablo Grubu Yok";
+                    continue;
+                }
+
+                string tableName = string.IsNullOrWhiteSpace(row.TagTableName)
+                    ? "Default tag table"
+                    : row.TagTableName.Trim();
+
+                PlcTagTable tagTable = FindTagTableRecursive(plcSoftware.TagTableGroup, tableName);
+                if (tagTable == null)
+                {
+                    row.StatusText = "Yeni Eklenecek";
+                    continue;
+                }
+
+                string cleanTagName = row.TagName.Trim();
+                PlcTag existingTag = tagTable.Tags != null
+                    ? tagTable.Tags.FirstOrDefault(t => string.Equals(t.Name, cleanTagName, StringComparison.OrdinalIgnoreCase))
+                    : null;
+
+                if (existingTag == null)
+                {
+                    row.StatusText = "Yeni Eklenecek";
+                    continue;
+                }
+
+                string desiredDataType = string.IsNullOrWhiteSpace(row.DataType) ? "Bool" : row.DataType.Trim();
+                string desiredAddress = row.LogicalAddress != null ? row.LogicalAddress.Trim() : string.Empty;
+                string currentAddress = existingTag.LogicalAddress != null ? existingTag.LogicalAddress.Trim() : string.Empty;
+
+                bool dataTypeChanged = !string.Equals(existingTag.DataTypeName, desiredDataType, StringComparison.OrdinalIgnoreCase);
+                bool addressChanged = !string.IsNullOrWhiteSpace(desiredAddress) &&
+                                      !string.Equals(currentAddress, desiredAddress, StringComparison.OrdinalIgnoreCase);
+
+                row.StatusText = (dataTypeChanged || addressChanged) ? "Güncellenecek" : "Değişiklik Yok";
+            }
+        }
+
+        public void EvaluateDataBlockRowsStatus(
+            IEnumerable<DataBlockFieldModel> dbRows,
+            IDictionary<string, Device> projectDevicesByName)
+        {
+            if (dbRows == null) return;
+
+            var softwareCache = new System.Collections.Generic.Dictionary<Device, PlcSoftware>();
+
+            foreach (var row in dbRows)
+            {
+                if (row == null) continue;
+
+                if (string.IsNullOrWhiteSpace(row.BlockName) && string.IsNullOrWhiteSpace(row.FieldName))
+                {
+                    row.StatusText = "Eksik Satır";
+                    continue;
+                }
+
+                Device targetDevice = FindMatchingDevice(projectDevicesByName, row.PlcDeviceName);
+                if (targetDevice == null)
+                {
+                    row.StatusText = "Yeni Eklenecek (PLC Bekleniyor)";
+                    continue;
+                }
+
+                PlcSoftware plcSoftware;
+                if (!softwareCache.TryGetValue(targetDevice, out plcSoftware))
+                {
+                    plcSoftware = GetPlcSoftware(targetDevice);
+                    softwareCache[targetDevice] = plcSoftware;
+                }
+
+                if (plcSoftware == null)
+                {
+                    row.StatusText = "PLC Yazılımı Yok";
+                    continue;
+                }
+
+                if (plcSoftware.TagTableGroup == null)
+                {
+                    row.StatusText = "Blok Grubu Yok";
+                    continue;
+                }
+
+                string blockName = string.IsNullOrWhiteSpace(row.BlockName)
+                    ? "DB_Process"
+                    : row.BlockName.Trim();
+
+                GlobalDB existingDb = FindGlobalDbRecursive(plcSoftware.BlockGroup, blockName);
+                row.StatusText = existingDb == null ? "Yeni Eklenecek" : "Blok Mevcut";
+            }
+        }
+
+        private PlcTagTable FindTagTableRecursive(PlcTagTableGroup group, string tableName)
+{
+    if (group == null || string.IsNullOrWhiteSpace(tableName))
+        return null;
+
+    if (group.TagTables != null)
+    {
+        PlcTagTable direct = group.TagTables
+            .FirstOrDefault(t => string.Equals(t.Name, tableName, StringComparison.OrdinalIgnoreCase));
+        if (direct != null)
+            return direct;
+    }
+
+    if (group.Groups != null)
+    {
+        foreach (PlcTagTableGroup subGroup in group.Groups)
+        {
+            PlcTagTable found = FindTagTableRecursive(subGroup, tableName);
+            if (found != null)
+                return found;
+        }
+    }
+
+    return null;
+}
+
+private GlobalDB FindGlobalDbRecursive(PlcBlockGroup group, string blockName)
+{
+    if (group == null || string.IsNullOrWhiteSpace(blockName))
+        return null;
+
+    if (group.Blocks != null)
+    {
+        GlobalDB directDb = group.Blocks
+            .OfType<GlobalDB>()
+            .FirstOrDefault(b => string.Equals(b.Name, blockName, StringComparison.OrdinalIgnoreCase));
+        if (directDb != null)
+            return directDb;
+    }
+
+    if (group.Groups != null)
+    {
+        foreach (PlcBlockGroup subGroup in group.Groups)
+        {
+            GlobalDB found = FindGlobalDbRecursive(subGroup, blockName);
+            if (found != null)
+                return found;
+        }
+    }
+
+    return null;
+}
+
+        public string GetProjectPlcSoftwareSummary()
+        {
+            if (CurrentProject == null || CurrentProject.Devices == null)
+                return "Açık proje veya cihaz bulunamadı.";
+
+            var sb = new System.Text.StringBuilder();
+
+            foreach (Device dev in CurrentProject.Devices)
+            {
+                if (dev == null) continue;
+                sb.AppendLine($"=== Device.Name: '{dev.Name}' ===");
+
+                PlcSoftware plc = GetPlcSoftware(dev);
+                if (plc == null)
+                {
+                    sb.AppendLine("  [PlcSoftware bulunamadı]");
+                    continue;
+                }
+
+                sb.AppendLine("  [Tag Tables & Tags]");
+                foreach (PlcTagTable table in plc.TagTableGroup.TagTables)
+                {
+                    sb.AppendLine($"    Table: '{table.Name}' (Tag sayısı: {table.Tags.Count})");
+                    foreach (PlcTag tag in table.Tags)
+                    {
+                        sb.AppendLine($"      - Tag: '{tag.Name}' | Type: '{tag.DataTypeName}' | Addr: '{tag.LogicalAddress}'");
+                    }
+                }
+
+                sb.AppendLine("  [Blocks]");
+                foreach (PlcBlock block in plc.BlockGroup.Blocks)
+                {
+                    string kind = block is GlobalDB ? "GlobalDB" : block.GetType().Name;
+                    sb.AppendLine($"    Block: '{block.Name}' ({kind})");
+                }
+
+                sb.AppendLine();
+            }
+
+            return sb.ToString();
         }
 
     }
