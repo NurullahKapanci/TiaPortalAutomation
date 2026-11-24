@@ -8,10 +8,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Windows.Documents;
 using TiaPortalAutomation.Models;
 
 namespace TiaPortalAutomation.Services
@@ -743,6 +741,58 @@ namespace TiaPortalAutomation.Services
                         existingTag.LogicalAddress = desiredAddress;
                     }
                 }
+
+                if (!string.IsNullOrWhiteSpace(row.Comment))
+                {
+                    SetMultilingualText(existingTag.Comment, row.Comment);
+                }
+            }
+        }
+
+        private static void SetMultilingualText(MultilingualText multilingualText, string text, string cultureName = "en-US")
+        {
+            if (multilingualText == null || string.IsNullOrWhiteSpace(text))
+                return;
+
+            string cleanText = text.Trim();
+
+            var items = multilingualText.Items.OfType<MultilingualTextItem>().ToList();
+            if (items.Count == 0)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Openness WARN] MultilingualText item bulunamadı ({cultureName}).");
+                return;
+            }
+
+            MultilingualTextItem targetItem = null;
+
+            foreach (var item in items)
+            {
+                try
+                {
+                    var langProp = item.GetType().GetProperty("Language");
+                    var langObj = langProp?.GetValue(item);
+                    var cultureProp = langObj?.GetType().GetProperty("Culture");
+                    var cultureObj = cultureProp?.GetValue(langObj);
+                    string itemCulture = cultureObj?.GetType().GetProperty("Name")?.GetValue(cultureObj)?.ToString();
+
+                    if (!string.IsNullOrWhiteSpace(itemCulture) &&
+                        string.Equals(itemCulture, cultureName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetItem = item;
+                        break;
+                    }
+                }
+                catch
+                {
+                    // Sürüm farklarında varsayılan item'a düş
+                }
+            }
+
+            targetItem = targetItem ?? items.FirstOrDefault();
+
+            if (targetItem != null && !string.Equals(targetItem.Text, cleanText, StringComparison.Ordinal))
+            {
+                targetItem.Text = cleanText;
             }
         }
 
@@ -814,13 +864,29 @@ namespace TiaPortalAutomation.Services
                         ?? field.GetType().GetProperty("Datatype")?.GetValue(field)?.ToString()
                         ?? "Bool";
 
+                    string rawComment = field.GetType().GetProperty("Comment")?.GetValue(field)?.ToString();
+
                     if (string.IsNullOrWhiteSpace(rawMemberName))
                         continue;
 
                     string safeMemberName = System.Security.SecurityElement.Escape(rawMemberName.Trim());
                     string safeDataType = System.Security.SecurityElement.Escape(rawDataType.Trim());
+                    string safeComment = !string.IsNullOrWhiteSpace(rawComment)
+                        ? System.Security.SecurityElement.Escape(rawComment.Trim())
+                        : null;
 
-                    membersBuilder.AppendLine($"            <Member Name=\"{safeMemberName}\" Datatype=\"{safeDataType}\" />");
+                    if (!string.IsNullOrEmpty(safeComment))
+                    {
+                        membersBuilder.AppendLine($@"            <Member Name=""{safeMemberName}"" Datatype=""{safeDataType}"">
+              <Comment>
+                <MultiLanguageText Lang=""en-US"">{safeComment}</MultiLanguageText>
+              </Comment>
+            </Member>");
+                    }
+                    else
+                    {
+                        membersBuilder.AppendLine($@"            <Member Name=""{safeMemberName}"" Datatype=""{safeDataType}"" />");
+                    }
                 }
             }
 
