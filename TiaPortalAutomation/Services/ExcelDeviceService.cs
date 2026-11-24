@@ -139,7 +139,7 @@ namespace TiaPortalAutomation.Services
 
                 for (int r = headerRow + 1; r <= lastRow; r++)
                 {
-                    string subnetMask = GetCellText(ws, r, colMap, "subnetmask", "mask", "altmaske");
+                    string subnetMask = NormalizeSubnetMask(GetCellText(ws, r, colMap, "subnetmask", "mask", "altmaske"));
                     if (string.IsNullOrWhiteSpace(subnetMask))
                     {
                         subnetMask = "255.255.255.0";
@@ -172,6 +172,34 @@ namespace TiaPortalAutomation.Services
             }
 
             return result;
+        }
+
+        private static string NormalizeSubnetMask(string rawMask)
+        {
+            if (string.IsNullOrWhiteSpace(rawMask))
+                return "255.255.255.0";
+
+            string cleaned = rawMask.Trim();
+
+            // Zaten 4 oktetli (noktalı) formattaysa doğrudan döndür
+            if (System.Net.IPAddress.TryParse(cleaned, out _) && cleaned.Split('.').Length == 4)
+                return cleaned;
+
+            // Binlik ayraç (virgül/boşluk) varsa temizle; 12 haneli sayıysa 3'er haneli 4 oktete böl
+            string digitsOnly = new string(cleaned.Where(char.IsDigit).ToArray());
+            if (digitsOnly.Length == 12)
+            {
+                string formatted = string.Join(".",
+                    digitsOnly.Substring(0, 3),
+                    digitsOnly.Substring(3, 3),
+                    digitsOnly.Substring(6, 3),
+                    digitsOnly.Substring(9, 3));
+
+                if (System.Net.IPAddress.TryParse(formatted, out _))
+                    return formatted;
+            }
+
+            return cleaned;
         }
 
         /// <summary>
