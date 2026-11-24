@@ -1,10 +1,11 @@
 ﻿using Microsoft.Win32;
+using Siemens.Engineering;
 using Siemens.Engineering.HW;
 using Siemens.Engineering.HW.Features;
 using Siemens.Engineering.SW;
+using Siemens.Engineering.SW.Blocks;
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -405,13 +406,60 @@ namespace TiaPortalAutomation
                             if (plcSoftware != null)
                             {
                                 foreach (var dbGrp in grp.Where(x => !string.IsNullOrWhiteSpace(x.BlockName))
-                         .GroupBy(x => x.BlockName.Trim(), StringComparer.OrdinalIgnoreCase))
+                                    .GroupBy(x => x.BlockName.Trim(), StringComparer.OrdinalIgnoreCase))
                                 {
-                                    _tiaService.CreateGlobalDbFromXml(plcSoftware, dbGrp.Key, dbGrp);
+                                    string targetFolderPath = dbGrp
+                                        .Select(x => ExcelDeviceService.NormalizeFolderPath(x.FolderPath))
+                                        .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)) ?? string.Empty;
+
+                                    bool cancelRequested = false;
+
+                                    _tiaService.CreateGlobalDbFromXml(
+                                        plcSoftware,
+                                        dbGrp.Key,
+                                        dbGrp,
+                                        targetFolderPath,
+                                        (blockName, currentGroup, targetGroup) =>
+                                        {
+                                            string currentPath = GetBlockGroupPathText(plcSoftware.BlockGroup, currentGroup);
+                                            string targetPath = GetBlockGroupPathText(plcSoftware.BlockGroup, targetGroup);
+
+                                            // Zaten aynı klasördeyse sessizce mevcut bloğu koru
+                                            if (string.Equals(currentPath, targetPath, StringComparison.OrdinalIgnoreCase))
+                                                return TiaPortalService.GlobalDbConflictAction.KeepExisting;
+
+                                            string msg =
+                                                $"'{blockName}' bloğu projede zaten mevcut.\n" +
+                                                $"Mevcut konum: {currentPath}\n" +
+                                                $"Hedef konum:  {targetPath}\n\n" +
+                                                $"Evet: Hedef klasöre taşı/yeniden import et (mevcut DB içeriği üzerine yazılır)\n" +
+                                                $"Hayır: Mevcut bloğu koru ve dokunma\n" +
+                                                $"İptal: Uygulama işlemini durdur";
+
+                                            var res = MessageBox.Show(
+                                                msg,
+                                                "Mevcut DataBlock Çakışması",
+                                                MessageBoxButton.YesNoCancel,
+                                                MessageBoxImage.Warning);
+
+                                            if (res == MessageBoxResult.Yes)
+                                                return TiaPortalService.GlobalDbConflictAction.MoveToTargetFolder;
+
+                                            if (res == MessageBoxResult.Cancel)
+                                            {
+                                                cancelRequested = true;
+                                                return TiaPortalService.GlobalDbConflictAction.Cancel;
+                                            }
+
+                                            return TiaPortalService.GlobalDbConflictAction.KeepExisting;
+                                        });
+
+                                    if (cancelRequested)
+                                        break;
                                 }
+
                                 appliedDbDevices++;
                             }
-
                         }
                     }
                 }
@@ -526,6 +574,33 @@ namespace TiaPortalAutomation
                 foreach (DeviceItem child in item.DeviceItems)
                     DumpDeviceItems(child, depth + 1);
             }
+        }
+
+        private static string GetBlockGroupPathText(PlcBlockGroup rootGroup, PlcBlockGroup targetGroup)
+        {
+            if (targetGroup == null || rootGroup == null)
+                return "Program blocks";
+
+            var segments = new Stack<string>();
+            IEngineeringObject current = targetGroup;
+
+            while (current != null && current != rootGroup)
+            {
+                if (current is PlcBlockGroup grp)
+                {
+                    segments.Push(grp.Name);
+                    current = grp.Parent;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (segments.Count == 0)
+                return "Program blocks";
+
+            return "Program blocks/" + string.Join("/", segments);
         }
 
     }

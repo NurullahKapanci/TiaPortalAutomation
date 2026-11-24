@@ -1,12 +1,9 @@
 ﻿using ClosedXML.Excel;
-using DocumentFormat.OpenXml.Drawing;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Windows.Media;
-using System.Xml;
 using TiaPortalAutomation.Models;
 
 namespace TiaPortalAutomation.Services
@@ -41,51 +38,54 @@ namespace TiaPortalAutomation.Services
 
                 // 2. PlcTags Sayfası
                 var wsTags = wb.Worksheets.Add("PlcTags");
-                string[] tagHeaders = { "PlcDeviceName", "TagTableName", "TagName", "DataType", "LogicalAddress", "Comment" };
+                string[] tagHeaders = { "PlcDeviceName", "FolderPath", "TagTableName", "TagName", "DataType", "LogicalAddress", "Comment" };
                 WriteHeaderRow(wsTags, tagHeaders);
 
                 wsTags.Cell(2, 1).Value = "PLC_Hat1";
-                wsTags.Cell(2, 2).Value = "Default tag table";
-                wsTags.Cell(2, 3).Value = "Start_Button";
-                wsTags.Cell(2, 4).Value = "Bool";
-                wsTags.Cell(2, 5).Value = "%I0.0";
-                wsTags.Cell(2, 6).Value = "Hat başlatma butonu";
+                wsTags.Cell(2, 2).Value = ""; // Boş bırakılırsa kök 'PLC tags' altında açılır
+                wsTags.Cell(2, 3).Value = "Default tag table";
+                wsTags.Cell(2, 4).Value = "Start_Button";
+                wsTags.Cell(2, 5).Value = "Bool";
+                wsTags.Cell(2, 6).Value = "%I0.0";
+                wsTags.Cell(2, 7).Value = "Hat başlatma butonu";
 
                 wsTags.Cell(3, 1).Value = "PLC_Hat1";
-                wsTags.Cell(3, 2).Value = "Default tag table";
-                wsTags.Cell(3, 3).Value = "Motor_Run";
-                wsTags.Cell(3, 4).Value = "Bool";
-                wsTags.Cell(3, 5).Value = "%Q0.0";
-                wsTags.Cell(3, 6).Value = "Ana motor çıkışı";
+                wsTags.Cell(3, 2).Value = "";
+                wsTags.Cell(3, 3).Value = "Default tag table";
+                wsTags.Cell(3, 4).Value = "Motor_Run";
+                wsTags.Cell(3, 5).Value = "Bool";
+                wsTags.Cell(3, 6).Value = "%Q0.0";
+                wsTags.Cell(3, 7).Value = "Ana motor çıkışı";
 
                 wsTags.Cell(4, 1).Value = "PLC_Hat1";
-                wsTags.Cell(4, 2).Value = "Hat1_Tags";
-                wsTags.Cell(4, 3).Value = "Line_Speed";
-                wsTags.Cell(4, 4).Value = "Real";
-                wsTags.Cell(4, 5).Value = "%MD20";
-                wsTags.Cell(4, 6).Value = "Hat hızı (m/dk)";
-                wsDevices.Columns().AdjustToContents();
+                wsTags.Cell(4, 2).Value = "Hat1/Konveyor";
+                wsTags.Cell(4, 3).Value = "Konveyor_Tags";
+                wsTags.Cell(4, 4).Value = "Line_Speed";
+                wsTags.Cell(4, 5).Value = "Real";
+                wsTags.Cell(4, 6).Value = "%MD20";
+                wsTags.Cell(4, 7).Value = "Hat hızı (m/dk)";
                 wsTags.Columns().AdjustToContents();
 
                 // 3. DataBlocks Sayfası
                 var wsDb = wb.Worksheets.Add("DataBlocks");
-                string[] dbHeaders = { "PlcDeviceName", "BlockName", "FieldName", "DataType", "InitialValue", "Comment" };
+                string[] dbHeaders = { "PlcDeviceName", "FolderPath", "BlockName", "FieldName", "DataType", "InitialValue", "Comment" };
                 WriteHeaderRow(wsDb, dbHeaders);
 
                 wsDb.Cell(2, 1).Value = "PLC_Hat1";
-                wsDb.Cell(2, 2).Value = "DB_Process";
-                wsDb.Cell(2, 3).Value = "TargetSpeed";
-                wsDb.Cell(2, 4).Value = "Real";
-                wsDb.Cell(2, 5).Value = "0.0";
-                wsDb.Cell(2, 6).Value = "Hedef hız değeri";
+                wsDb.Cell(2, 2).Value = "Hat1/Konveyor";
+                wsDb.Cell(2, 3).Value = "DB_Process";
+                wsDb.Cell(2, 4).Value = "TargetSpeed";
+                wsDb.Cell(2, 5).Value = "Real";
+                wsDb.Cell(2, 6).Value = "0.0";
+                wsDb.Cell(2, 7).Value = "Hedef hız değeri";
 
                 wsDb.Cell(3, 1).Value = "PLC_Hat1";
-                wsDb.Cell(3, 2).Value = "DB_Process";
-                wsDb.Cell(3, 3).Value = "BatchCount";
-                wsDb.Cell(3, 4).Value = "Int";
-                wsDb.Cell(3, 5).Value = "0";
-                wsDb.Cell(3, 6).Value = "Üretim parti sayacı";
-                wsDb.Columns().AdjustToContents();
+                wsDb.Cell(3, 2).Value = "Hat1/Konveyor";
+                wsDb.Cell(3, 3).Value = "DB_Process";
+                wsDb.Cell(3, 4).Value = "BatchCount";
+                wsDb.Cell(3, 5).Value = "Int";
+                wsDb.Cell(3, 6).Value = "0";
+                wsDb.Cell(3, 7).Value = "Üretim parti sayacı";
                 wsDb.Columns().AdjustToContents();
 
                 string directory = System.IO.Path.GetDirectoryName(filePath);
@@ -387,6 +387,7 @@ namespace TiaPortalAutomation.Services
                 int lastRow = range.LastRow().RowNumber();
 
                 int colPlc = FindCol(ws, firstRow, "PlcDeviceName", "DeviceName", "PLC");
+                int colFolder = FindCol(ws, firstRow, "FolderPath", "Folder", "KlasorYolu", "KlasörYolu", "Klasor", "Klasör");
                 int colTable = FindCol(ws, firstRow, "TagTableName", "TableName", "TagTable");
                 int colTag = FindCol(ws, firstRow, "TagName", "Name");
                 int colType = FindCol(ws, firstRow, "DataType", "Type");
@@ -406,6 +407,7 @@ namespace TiaPortalAutomation.Services
                         continue;
                     }
 
+                    string folderPath = NormalizeFolderPath(CellStr(ws, r, colFolder));
                     string tableName = CellStr(ws, r, colTable);
                     string dataType = CellStr(ws, r, colType);
                     string comment = CellStr(ws, r, colComment);
@@ -413,6 +415,7 @@ namespace TiaPortalAutomation.Services
                     result.Add(new PlcTagRowModel
                     {
                         PlcDeviceName = plcName,
+                        FolderPath = folderPath,
                         TagTableName = string.IsNullOrWhiteSpace(tableName) ? "Default tag table" : tableName,
                         TagName = tagName,
                         DataType = string.IsNullOrWhiteSpace(dataType) ? "Bool" : dataType,
@@ -447,6 +450,7 @@ namespace TiaPortalAutomation.Services
                 int lastRow = range.LastRow().RowNumber();
 
                 int colPlc = FindCol(ws, firstRow, "PlcDeviceName", "DeviceName", "PLC");
+                int colFolder = FindCol(ws, firstRow, "FolderPath", "Folder", "KlasorYolu", "KlasörYolu", "Klasor", "Klasör");
                 int colBlock = FindCol(ws, firstRow, "BlockName", "DbName", "Block");
                 int colField = FindCol(ws, firstRow, "FieldName", "Name", "Variable");
                 int colType = FindCol(ws, firstRow, "DataType", "Type");
@@ -466,6 +470,7 @@ namespace TiaPortalAutomation.Services
                         continue;
                     }
 
+                    string folderPath = NormalizeFolderPath(CellStr(ws, r, colFolder));
                     string dataType = CellStr(ws, r, colType);
                     string initVal = CellStr(ws, r, colInit);
                     string comment = CellStr(ws, r, colComment);
@@ -473,6 +478,7 @@ namespace TiaPortalAutomation.Services
                     result.Add(new DataBlockFieldModel
                     {
                         PlcDeviceName = plcName,
+                        FolderPath = folderPath,
                         BlockName = string.IsNullOrWhiteSpace(blockName) ? "DB_Process" : blockName,
                         FieldName = fieldName,
                         DataType = string.IsNullOrWhiteSpace(dataType) ? "Real" : dataType,
@@ -503,6 +509,20 @@ namespace TiaPortalAutomation.Services
         private static string CellStr(IXLWorksheet ws, int row, int col)
         {
             return col > 0 ? ws.Cell(row, col).GetString().Trim() : string.Empty;
+        }
+
+        public static string NormalizeFolderPath(string rawPath)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+                return string.Empty;
+
+            var parts = rawPath
+                .Replace('\\', '/')
+                .Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Trim())
+                .Where(p => !string.IsNullOrWhiteSpace(p));
+
+            return string.Join("/", parts);
         }
     }
 }

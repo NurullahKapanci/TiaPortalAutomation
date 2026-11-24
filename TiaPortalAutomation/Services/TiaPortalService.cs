@@ -687,20 +687,22 @@ namespace TiaPortalAutomation.Services
 
             return null;
         }
-        
-        private PlcTagTable GetOrCreateTagTable(PlcSoftware plcSoftware, string tableName)
+
+        private PlcTagTable GetOrCreateTagTable(PlcSoftware plcSoftware, string tableName, string folderPath = null)
         {
             if (plcSoftware == null) return null;
 
             string cleanName = string.IsNullOrWhiteSpace(tableName) ? "Default tag table" : tableName.Trim();
+            PlcTagTableGroup targetGroup = GetOrCreateTagGroupPath(plcSoftware, folderPath);
+            if (targetGroup == null) return null;
 
-            var existing = plcSoftware.TagTableGroup.TagTables
+            var existing = targetGroup.TagTables
                 .FirstOrDefault(t => string.Equals(t.Name, cleanName, StringComparison.OrdinalIgnoreCase));
 
             if (existing != null)
                 return existing;
 
-            return plcSoftware.TagTableGroup.TagTables.Create(cleanName);
+            return targetGroup.TagTables.Create(cleanName);
         }
 
         public void CreateOrUpdatePlcTags(Device targetDevice, System.Collections.Generic.IEnumerable<PlcTagRowModel> tagRows)
@@ -712,7 +714,7 @@ namespace TiaPortalAutomation.Services
             {
                 if (row == null || string.IsNullOrWhiteSpace(row.TagName)) continue;
 
-                PlcTagTable tagTable = GetOrCreateTagTable(plcSoftware, row.TagTableName);
+                PlcTagTable tagTable = GetOrCreateTagTable(plcSoftware, row.TagTableName, row.FolderPath);
                 if (tagTable == null) continue;
 
                 string cleanTagName = row.TagName.Trim();
@@ -796,19 +798,52 @@ namespace TiaPortalAutomation.Services
             }
         }
 
-        public GlobalDB CreateGlobalDbFromXml(PlcSoftware plcSoftware, string blockName, IEnumerable<DataBlockFieldModel> fields = null)
+        public enum GlobalDbConflictAction
+        {
+            KeepExisting,
+            MoveToTargetFolder,
+            Cancel
+        }
+
+        public GlobalDB CreateGlobalDbFromXml(
+            PlcSoftware plcSoftware,
+            string blockName,
+            IEnumerable<DataBlockFieldModel> fields = null,
+            string folderPath = null,
+            Func<string, PlcBlockGroup, PlcBlockGroup, GlobalDbConflictAction> onExistingBlock = null)
         {
             if (plcSoftware == null || plcSoftware.BlockGroup == null || string.IsNullOrWhiteSpace(blockName))
                 return null;
 
             string cleanName = blockName.Trim();
+            PlcBlockGroup targetGroup = GetOrCreateBlockGroupPath(plcSoftware, folderPath);
+            if (targetGroup == null)
+                return null;
 
-            // Önce varsa mevcut bloğu döndür
+            // Blok proje ağacında (herhangi bir klasörde) zaten var mı kontrol et
             PlcBlock existing = FindPlcBlockRecursive(plcSoftware.BlockGroup, cleanName);
             if (existing is GlobalDB existingDb)
-                return existingDb;
+            {
+                if (onExistingBlock == null)
+                    return existingDb;
 
-            // Geçerli bir TIA Portal V21 Global DB XML'i üret ve Import et
+                PlcBlockGroup currentParentGroup = existing.Parent as PlcBlockGroup;
+                GlobalDbConflictAction decision = onExistingBlock(cleanName, currentParentGroup, targetGroup);
+
+                switch (decision)
+                {
+                    case GlobalDbConflictAction.KeepExisting:
+                        return existingDb;
+
+                    case GlobalDbConflictAction.Cancel:
+                        return null;
+
+                    case GlobalDbConflictAction.MoveToTargetFolder:
+                        // Openness API'de PlcBlock taşıma davranışı için aşağıda birlikte netleştirelim
+                        return existingDb;
+                }
+            }
+
             string tempXmlPath = System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(),
                 $"{cleanName}_{Guid.NewGuid():N}.xml");
@@ -818,7 +853,7 @@ namespace TiaPortalAutomation.Services
                 string xmlContent = BuildGlobalDbXml(cleanName, fields);
                 System.IO.File.WriteAllText(tempXmlPath, xmlContent, System.Text.Encoding.UTF8);
 
-                IList<PlcBlock> importedBlocks = plcSoftware.BlockGroup.Blocks.Import(
+                IList<PlcBlock> importedBlocks = targetGroup.Blocks.Import(
                     new System.IO.FileInfo(tempXmlPath),
                     Siemens.Engineering.ImportOptions.Override);
 
@@ -831,8 +866,7 @@ namespace TiaPortalAutomation.Services
                     }
                 }
 
-                // Import sonrası koleksiyondan tekrar bul
-                PlcBlock afterImport = FindPlcBlockRecursive(plcSoftware.BlockGroup, cleanName);
+                PlcBlock afterImport = FindPlcBlockRecursive(targetGroup, cleanName);
                 return afterImport as GlobalDB;
             }
             finally
@@ -973,8 +1007,8 @@ namespace TiaPortalAutomation.Services
         }
 
         public void EvaluatePlcTagRowsStatus(
-            IEnumerable<PlcTagRowModel> tagRows,
-            IDictionary<string, Device> projectDevicesByName)
+    IEnumerable<PlcTagRowModel> tagRows,
+    IDictionary<string, Device> projectDevicesByName)
         {
             if (tagRows == null) return;
 
@@ -1020,7 +1054,18 @@ namespace TiaPortalAutomation.Services
                     ? "Default tag table"
                     : row.TagTableName.Trim();
 
-                PlcTagTable tagTable = FindTagTableRecursive(plcSoftware.TagTableGroup, tableName);
+                PlcTagTable tagTable;
+                if (!string.IsNullOrWhiteSpace(row.FolderPath))
+                {
+                    PlcTagTableGroup targetGroup = FindTagGroupPath(plcSoftware, row.FolderPath);
+                    tagTable = targetGroup?.TagTables?
+                        .FirstOrDefault(t => string.Equals(t.Name, tableName, StringComparison.OrdinalIgnoreCase));
+                }
+                else
+                {
+                    tagTable = FindTagTableRecursive(plcSoftware.TagTableGroup, tableName);
+                }
+
                 if (tagTable == null)
                 {
                     row.StatusText = "Yeni Eklenecek";
@@ -1036,7 +1081,7 @@ namespace TiaPortalAutomation.Services
                 {
                     row.StatusText = "Yeni Eklenecek";
                     continue;
-                }
+                } 
 
                 string desiredDataType = string.IsNullOrWhiteSpace(row.DataType) ? "Bool" : row.DataType.Trim();
                 string desiredAddress = row.LogicalAddress != null ? row.LogicalAddress.Trim() : string.Empty;
@@ -1051,8 +1096,8 @@ namespace TiaPortalAutomation.Services
         }
 
         public void EvaluateDataBlockRowsStatus(
-            IEnumerable<DataBlockFieldModel> dbRows,
-            IDictionary<string, Device> projectDevicesByName)
+    IEnumerable<DataBlockFieldModel> dbRows,
+    IDictionary<string, Device> projectDevicesByName)
         {
             if (dbRows == null) return;
 
@@ -1088,7 +1133,7 @@ namespace TiaPortalAutomation.Services
                     continue;
                 }
 
-                if (plcSoftware.TagTableGroup == null)
+                if (plcSoftware.BlockGroup == null)
                 {
                     row.StatusText = "Blok Grubu Yok";
                     continue;
@@ -1129,5 +1174,76 @@ namespace TiaPortalAutomation.Services
             return null;
         }
 
+
+        private static IEnumerable<string> SplitFolderSegments(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                return Enumerable.Empty<string>();
+
+            return folderPath
+                .Replace('\\', '/')
+                .Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => s.Trim())
+                .Where(s => !string.IsNullOrWhiteSpace(s));
+        }
+
+        private PlcBlockGroup GetOrCreateBlockGroupPath(PlcSoftware plcSoftware, string folderPath)
+        {
+            if (plcSoftware == null) return null;
+
+            PlcBlockGroup currentGroup = plcSoftware.BlockGroup;
+            foreach (string segment in SplitFolderSegments(folderPath))
+            {
+                if (currentGroup == null) return null;
+
+                PlcBlockGroup nextGroup = currentGroup.Groups
+                    .FirstOrDefault(g => string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+                if (nextGroup == null)
+                    nextGroup = currentGroup.Groups.Create(segment);
+
+                currentGroup = nextGroup;
+            }
+
+            return currentGroup;
+        }
+
+        private PlcTagTableGroup GetOrCreateTagGroupPath(PlcSoftware plcSoftware, string folderPath)
+        {
+            if (plcSoftware == null) return null;
+
+            PlcTagTableGroup currentGroup = plcSoftware.TagTableGroup;
+            foreach (string segment in SplitFolderSegments(folderPath))
+            {
+                if (currentGroup == null) return null;
+
+                PlcTagTableGroup nextGroup = currentGroup.Groups
+                    .FirstOrDefault(g => string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+                if (nextGroup == null)
+                    nextGroup = currentGroup.Groups.Create(segment);
+
+                currentGroup = nextGroup;
+            }
+
+            return currentGroup;
+        }
+
+        private PlcTagTableGroup FindTagGroupPath(PlcSoftware plcSoftware, string folderPath)
+        {
+            if (plcSoftware?.TagTableGroup == null) return null;
+
+            PlcTagTableGroup current = plcSoftware.TagTableGroup;
+            foreach (string segment in SplitFolderSegments(folderPath))
+            {
+                current = current.Groups?
+                    .FirstOrDefault(g => string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+                if (current == null)
+                    return null;
+            }
+
+            return current;
+        }
     }
 }

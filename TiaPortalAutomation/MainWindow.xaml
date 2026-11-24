@@ -301,6 +301,7 @@
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="165"/>
                                 <DataGridTextColumn Header="PLC Cihazı" Binding="{Binding PlcDeviceName}" Width="150"/>
+                                <DataGridTextColumn Header="Klasör Yolu" Binding="{Binding FolderPath}" Width="160" />
                                 <DataGridTextColumn Header="Tag Tablosu" Binding="{Binding TagTableName}" Width="160"/>
                                 <DataGridTextColumn Header="Tag Adı" Binding="{Binding TagName}" Width="170"/>
                                 <DataGridTextColumn Header="Veri Tipi" Binding="{Binding DataType}" Width="105"/>
@@ -318,6 +319,7 @@
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="165"/>
                                 <DataGridTextColumn Header="PLC Cihazı" Binding="{Binding PlcDeviceName}" Width="150"/>
+                                <DataGridTextColumn Header="Klasör Yolu" Binding="{Binding FolderPath}" Width="160" />
                                 <DataGridTextColumn Header="Blok Adı" Binding="{Binding BlockName}" Width="150"/>
                                 <DataGridTextColumn Header="Alan Adı" Binding="{Binding FieldName}" Width="165"/>
                                 <DataGridTextColumn Header="Veri Tipi" Binding="{Binding DataType}" Width="105"/>
