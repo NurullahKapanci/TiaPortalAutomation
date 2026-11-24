@@ -187,9 +187,6 @@
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="BtnReadTypeIds" Content="TypeIdentifier Oku" Margin="0,0,8,0"
-                                Padding="12,7" Background="#2D323B" Foreground="#00B3B3" BorderThickness="0" Cursor="Hand"
-                                Click="BtnReadTypeIds_Click"/>
                         <Button x:Name="BtnCloseProject" Content="Projeyi Kapat"
                                 Padding="14,7" Background="#2D323B" Foreground="White" BorderThickness="0" Cursor="Hand"
                                 Click="BtnCloseProject_Click"/>
