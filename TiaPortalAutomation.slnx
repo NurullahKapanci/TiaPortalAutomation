@@ -3,7 +3,7 @@
     <Platform Name="Any CPU" />
     <Platform Name="x64" />
   </Configurations>
-  <Project Path="TiaPortalAutomation/TiaPortalAutomation.csproj">
+  <Project Path="TiaPortalAutomation/TiaPortalAutomation.csproj" Id="f7ef6cd3-3904-4cd1-b2e8-504e7cdb792a">
     <Platform Solution="*|x64" Project="x64" />
   </Project>
 </Solution>

@@ -19,6 +19,8 @@ namespace TiaPortalAutomation
         private readonly ExcelDeviceService _excelService;
         private List<DeviceRowModel> _currentExcelRows = new List<DeviceRowModel>();
         private List<DeviceDiffItem> _currentDiffs = new List<DeviceDiffItem>();
+        private List<PlcTagRowModel> _currentPlcTags = new List<PlcTagRowModel>();
+        private List<DataBlockFieldModel> _currentDbFields = new List<DataBlockFieldModel>();
         private string _currentSnapshotPath;
 
         public MainWindow()
@@ -511,102 +513,6 @@ namespace TiaPortalAutomation
             return null;
         }
 
-        private void BtnReadTypeIds_Click(object sender, RoutedEventArgs e)
-        {
-            if (_tiaService == null || !_tiaService.HasOpenProject)
-            {
-                MessageBox.Show("Önce açık bir TIA Portal projesi olmalıdır.", "Proje Yok", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            try
-            {
-                string output = _tiaService.GetProjectDeviceTypeIdentifiers();
-                ShowCopyableOutputWindow("TIA Portal TypeIdentifier Çıktısı", output);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"TypeIdentifier okunurken hata:\n{ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
-        private void ShowCopyableOutputWindow(string title, string content)
-        {
-            var win = new Window
-            {
-                Title = title,
-                Width = 760,
-                Height = 460,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                Background = System.Windows.Media.Brushes.Black
-            };
-
-            var txtBox = new System.Windows.Controls.TextBox
-            {
-                Text = content,
-                IsReadOnly = true,
-                TextWrapping = TextWrapping.NoWrap,
-                VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
-                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
-                FontSize = 13,
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(28, 31, 36)),
-                Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(228, 230, 235)),
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(12)
-            };
-
-            win.Content = txtBox;
-            win.ShowDialog();
-        }
-
-        public ObservableCollection<PlcTagRowModel> PlcTags { get; } = new ObservableCollection<PlcTagRowModel>();
-
-        public ObservableCollection<DataBlockFieldModel> DataBlockFields { get; } = new ObservableCollection<DataBlockFieldModel>();
-
-        private void LoadExcelSheetsToUi(string excelPath)
-        {
-            var excelService = new ExcelDeviceService();
-
-            // Mevcut Devices yükleme kodun...
-            // var devices = excelService.ReadDevicesFromExcel(excelPath);
-
-            var tags = excelService.ReadPlcTagsFromExcel(excelPath);
-            var dbFields = excelService.ReadDataBlockFieldsFromExcel(excelPath);
-
-            PlcTags.Clear();
-            foreach (var tag in tags)
-            {
-                PlcTags.Add(tag);
-            }
-
-            DataBlockFields.Clear();
-            foreach (var field in dbFields)
-            {
-                DataBlockFields.Add(field);
-            }
-        }
-
-        private void BtnInspectPlcSoftware_Click(object sender, RoutedEventArgs e)
-        {
-            if (_tiaService == null || !_tiaService.HasOpenProject)
-            {
-                MessageBox.Show("Önce açık bir TIA Portal projesi olmalıdır.", "Proje Yok", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            try
-            {
-                string output = _tiaService.GetProjectPlcSoftwareSummary();
-                ShowCopyableOutputWindow("TIA Portal PLC Tag & Block Özeti", output);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"PLC yazılım bilgisi okunurken hata:\n{ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
         private void DumpDeviceItems(DeviceItem item, int depth)
         {
             if (item == null) return;
@@ -621,10 +527,6 @@ namespace TiaPortalAutomation
                     DumpDeviceItems(child, depth + 1);
             }
         }
-
-        private List<PlcTagRowModel> _currentPlcTags = new List<PlcTagRowModel>();
-
-        private List<DataBlockFieldModel> _currentDbFields = new List<DataBlockFieldModel>();
 
     }
 }

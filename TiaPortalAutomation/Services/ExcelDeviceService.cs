@@ -476,32 +476,5 @@ namespace TiaPortalAutomation.Services
         {
             return col > 0 ? ws.Cell(row, col).GetString().Trim() : string.Empty;
         }
-
-        private static string GetByHeader(IXLWorksheet ws, int row, IDictionary<string, int> headers, params string[] keys)
-        {
-            foreach (string key in keys)
-            {
-                int col;
-                if (headers.TryGetValue(key, out col))
-                {
-                    return ws.Cell(row, col).GetString().Trim();
-                }
-            }
-
-            return string.Empty;
-        }
-
-        private static IXLWorksheet FindWorksheet(XLWorkbook wb, params string[] candidateNames)
-        {
-            foreach (string candidate in candidateNames)
-            {
-                var match = wb.Worksheets.FirstOrDefault(w =>
-                    string.Equals(w.Name?.Trim(), candidate, StringComparison.OrdinalIgnoreCase));
-                if (match != null)
-                    return match;
-            }
-
-            return null;
-        }
     }
 }

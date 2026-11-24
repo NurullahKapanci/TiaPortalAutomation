@@ -21,7 +21,6 @@ namespace TiaPortalAutomation.Services
         private TiaPortal _tiaInstance;
         private Project _currentProject;
         private bool _isDisposed;
-
         public TiaPortal TiaInstance
         {
             get => _tiaInstance;
@@ -46,9 +45,6 @@ namespace TiaPortalAutomation.Services
             get => _currentProject;
             private set => _currentProject = value;
         }
-
-        public bool IsConnected => !_isDisposed && TiaInstance != null;
-        public bool HasOpenProject => !_isDisposed && CurrentProject != null;
 
         private void OnTiaPortalDisposed(object sender, EventArgs e)
         {
@@ -400,8 +396,8 @@ namespace TiaPortalAutomation.Services
         }
 
         public Device FindMatchingDevice(
-    IDictionary<string, Device> projectDevicesByName,
-    string requestedDeviceName)
+            IDictionary<string, Device> projectDevicesByName,
+            string requestedDeviceName)
         {
             if (projectDevicesByName == null || string.IsNullOrWhiteSpace(requestedDeviceName))
                 return null;
@@ -434,31 +430,6 @@ namespace TiaPortalAutomation.Services
             return null;
         }
 
-        public string GetProjectDeviceTypeIdentifiers()
-        {
-            if (_isDisposed || CurrentProject == null)
-                return "Açık proje yok.";
-
-            var sb = new StringBuilder();
-
-            foreach (Device device in CurrentProject.Devices)
-            {
-                sb.AppendLine($"Device Name: {device.Name}");
-
-                foreach (DeviceItem item in device.DeviceItems)
-                {
-                    sb.AppendLine($"   Item Name: {item.Name} | TypeIdentifier: {item.TypeIdentifier}");
-
-                    foreach (DeviceItem subItem in item.DeviceItems)
-                    {
-                        sb.AppendLine($"      SubItem Name: {subItem.Name} | TypeIdentifier: {subItem.TypeIdentifier}");
-                    }
-                }
-            }
-
-            return sb.Length > 0 ? sb.ToString() : "Projede kayıtlı cihaz bulunamadı.";
-        }
-
         public bool DeviceExistsInProject(DeviceRowModel row)
         {
             if (_isDisposed || CurrentProject == null || row == null || string.IsNullOrWhiteSpace(row.DeviceName))
@@ -477,16 +448,6 @@ namespace TiaPortalAutomation.Services
             }
 
             return FindMatchingDevice(existingByName, row.DeviceName) != null;
-        }
-
-        public HashSet<string> GetExistingDeviceNames()
-        {
-            if (_isDisposed || CurrentProject == null)
-                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            return new HashSet<string>(
-                CurrentProject.Devices.Select(d => d.Name),
-                StringComparer.OrdinalIgnoreCase);
         }
 
         private static bool IsLatestVersionRequested(string version)
@@ -646,50 +607,6 @@ namespace TiaPortalAutomation.Services
             }
         }
 
-        private void ApplyComment(Device device, string comment)
-        {
-            if (device == null || comment == null)
-                return;
-
-            string cleanComment = comment.Trim();
-            TrySetCommentAttribute(device, cleanComment);
-
-            foreach (DeviceItem item in device.DeviceItems)
-            {
-                TrySetCommentAttribute(item, cleanComment);
-
-                foreach (DeviceItem subItem in item.DeviceItems)
-                {
-                    TrySetCommentAttribute(subItem, cleanComment);
-                }
-            }
-        }
-
-        private void TrySetCommentAttribute(IEngineeringObject target, string text)
-        {
-            if (target == null) return;
-
-            try
-            {
-                var currentVal = target.GetAttribute("Comment");
-                if (currentVal is MultilingualText mlText)
-                {
-                    var item = mlText.Items.FirstOrDefault();
-                    if (item != null)
-                    {
-                        item.Text = text;
-                    }
-                    return;
-                }
-
-                target.SetAttribute("Comment", text);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Comment yazılamadı ({target?.GetType().Name}): {ex.Message}");
-            }
-        }
-
         private void TrySetAttribute(IEngineeringObject target, string attributeName, object value)
         {
             if (target == null || string.IsNullOrWhiteSpace(attributeName) || value == null)
@@ -710,7 +627,6 @@ namespace TiaPortalAutomation.Services
             if (device == null || row == null) return;
 
             ApplyNetworkConfiguration(device, row);
-            ApplyComment(device, row.Comment);
         }
 
         public PlcSoftware GetPlcSoftware(Device device)
@@ -824,23 +740,7 @@ namespace TiaPortalAutomation.Services
                         existingTag.LogicalAddress = desiredAddress;
                     }
                 }
-
-                if (!string.IsNullOrWhiteSpace(row.Comment))
-                {
-                    SetMultilingualComment(existingTag, row.Comment.Trim());
-                }
             }
-        }
-
-        public GlobalDB GetOrCreateGlobalDb(PlcSoftware plcSoftware, string blockName)
-        {
-            if (plcSoftware == null || string.IsNullOrWhiteSpace(blockName))
-                return null;
-
-            string cleanName = blockName.Trim();
-
-            PlcBlock existingBlock = FindPlcBlockRecursive(plcSoftware.BlockGroup, cleanName);
-            return existingBlock as GlobalDB;
         }
 
         public GlobalDB CreateGlobalDbFromXml(PlcSoftware plcSoftware, string blockName, IEnumerable<DataBlockFieldModel> fields = null)
@@ -979,7 +879,7 @@ namespace TiaPortalAutomation.Services
 
         private PlcBlock FindPlcBlockRecursive(PlcBlockGroup group, string blockName)
         {
-            if (group == null)
+            if (group == null || string.IsNullOrWhiteSpace(blockName))
                 return null;
 
             if (group.Blocks != null)
@@ -992,7 +892,7 @@ namespace TiaPortalAutomation.Services
 
             if (group.Groups != null)
             {
-                foreach (PlcBlockUserGroup subGroup in group.Groups)
+                foreach (PlcBlockGroup subGroup in group.Groups)
                 {
                     PlcBlock foundInSub = FindPlcBlockRecursive(subGroup, blockName);
                     if (foundInSub != null)
@@ -1003,155 +903,9 @@ namespace TiaPortalAutomation.Services
             return null;
         }
 
-        public void CreateOrUpdateDataBlocks(Device targetDevice, System.Collections.Generic.IEnumerable<DataBlockFieldModel> dbRows)
-        {
-            PlcSoftware plcSoftware = GetPlcSoftware(targetDevice);
-            if (plcSoftware == null || dbRows == null) return;
-
-            foreach (var row in dbRows)
-            {
-                if (row == null) continue;
-                if (string.IsNullOrWhiteSpace(row.BlockName) && string.IsNullOrWhiteSpace(row.FieldName))
-                    continue;
-
-                string blockName = string.IsNullOrWhiteSpace(row.BlockName)
-                    ? "DB_Process"
-                    : row.BlockName.Trim();
-
-                GlobalDB globalDb = GetOrCreateGlobalDb(plcSoftware, blockName);
-                if (globalDb == null) continue;
-
-                // DataBlockFieldModel içinde FieldName / DataType varsa:
-                // Not: TIA Portal Openness'ta GlobalDB interface üyeleri (PlcStruct / Member) sürüme göre
-                // globalDb.Interface / globalDb.Members üzerinden yönetilir; projendeki DataBlockFieldModel
-                // alanlarını paylaşırsan doğrudan üye ekleme/güncelleme bloğunu da birebir yazabiliriz.
-            }
-        }
-
-        public GlobalDB ImportGlobalDbFromXml(PlcSoftware plcSoftware, string blockName, string xmlFilePath)
-        {
-            if (plcSoftware == null || string.IsNullOrWhiteSpace(blockName) || string.IsNullOrWhiteSpace(xmlFilePath))
-                return null;
-
-            if (!File.Exists(xmlFilePath))
-                throw new FileNotFoundException("DB XML şablon dosyası bulunamadı.", xmlFilePath);
-
-            IList<PlcBlock> importedBlocks = plcSoftware.BlockGroup.Blocks.Import(
-                new FileInfo(xmlFilePath),
-                ImportOptions.Override);
-
-            return importedBlocks?.FirstOrDefault(b => b is GlobalDB) as GlobalDB;
-        }
-
-        public void CreateGlobalDbFromFields(Device targetDevice, string blockName, IEnumerable<DataBlockFieldModel> fields)
-        {
-            PlcSoftware plcSoftware = GetPlcSoftware(targetDevice);
-            if (plcSoftware == null || string.IsNullOrWhiteSpace(blockName))
-                return;
-
-            var fieldList = fields?.Where(f => !string.IsNullOrWhiteSpace(f.FieldName)).ToList() ?? new List<DataBlockFieldModel>();
-            if (fieldList.Count == 0) return;
-
-            GlobalDB db = GetOrCreateGlobalDb(plcSoftware, blockName);
-            if (db == null) return;
-
-            // İstersen önce mevcut bir DB'yi Export edip XML şablonunu inceleyebilir,
-            // ardından alanları dinamik üreten XML Import akışına bağlayabilirsin.
-            foreach (var field in fieldList)
-            {
-                if (!string.IsNullOrWhiteSpace(field.Comment))
-                {
-                    SetMultilingualComment(db, field.Comment.Trim());
-                }
-            }
-        }
-
-        private void SetMultilingualComment(IEngineeringObject target, string commentText)
-        {
-            if (target == null) return;
-
-            try
-            {
-                var commentObj = target.GetAttribute("Comment") as MultilingualText;
-                var item = commentObj?.Items?.FirstOrDefault();
-                if (item != null)
-                {
-                    item.Text = commentText;
-                }
-            }
-            catch
-            {
-                // Nesne desteklemiyorsa atla
-            }
-        }
-
-        public void ApplyPlcSoftwareFromExcel(
-    string excelFilePath,
-    IDictionary<string, Device> projectDevicesByName,
-    string dbXmlTemplatePath = null)
-        {
-            if (string.IsNullOrWhiteSpace(excelFilePath) || projectDevicesByName == null)
-                return;
-
-            var excelService = new ExcelDeviceService();
-
-            // 1. PLC Tag'leri uygula
-            List<PlcTagRowModel> tagRows = excelService.ReadPlcTagsFromExcel(excelFilePath);
-            var tagsByPlc = tagRows
-                .Where(t => !string.IsNullOrWhiteSpace(t.PlcDeviceName) && !string.IsNullOrWhiteSpace(t.TagName))
-                .GroupBy(t => t.PlcDeviceName.Trim(), StringComparer.OrdinalIgnoreCase);
-
-            foreach (var group in tagsByPlc)
-            {
-                Device targetDevice = FindMatchingDevice(projectDevicesByName, group.Key);
-                if (targetDevice == null)
-                    continue;
-            }
-
-            // 2. DataBlock'ları uygula
-            List<DataBlockFieldModel> dbRows = excelService.ReadDataBlockFieldsFromExcel(excelFilePath);
-            var dbByPlc = dbRows
-                .Where(d => !string.IsNullOrWhiteSpace(d.PlcDeviceName) && !string.IsNullOrWhiteSpace(d.BlockName))
-                .GroupBy(d => d.PlcDeviceName.Trim(), StringComparer.OrdinalIgnoreCase);
-
-            foreach (var plcGroup in dbByPlc)
-            {
-                Device targetDevice = FindMatchingDevice(projectDevicesByName, plcGroup.Key);
-                if (targetDevice == null)
-                    continue;
-
-                PlcSoftware plcSoftware = GetPlcSoftware(targetDevice);
-                if (plcSoftware == null)
-                    continue;
-
-                var blocksInPlc = plcGroup.GroupBy(b => b.BlockName.Trim(), StringComparer.OrdinalIgnoreCase);
-                foreach (var blockGroup in blocksInPlc)
-                {
-                    GlobalDB db = GetOrCreateGlobalDb(plcSoftware, blockGroup.Key);
-
-                    if (db == null && !string.IsNullOrWhiteSpace(dbXmlTemplatePath) && File.Exists(dbXmlTemplatePath))
-                    {
-                        db = ImportGlobalDbFromXml(plcSoftware, blockGroup.Key, dbXmlTemplatePath);
-                    }
-
-                    if (db != null)
-                    {
-                        string firstComment = blockGroup
-                            .Select(x => x.Comment)
-                            .FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
-
-                        if (!string.IsNullOrWhiteSpace(firstComment))
-                        {
-                            SetMultilingualComment(db, firstComment.Trim());
-                        }
-                    }
-                }
-            }
-        }
-
         public void EvaluatePlcTagRowsStatus(
-    IEnumerable<PlcTagRowModel> tagRows,
-    IDictionary<string, Device> projectDevicesByName)
+            IEnumerable<PlcTagRowModel> tagRows,
+            IDictionary<string, Device> projectDevicesByName)
         {
             if (tagRows == null) return;
 
@@ -1275,104 +1029,35 @@ namespace TiaPortalAutomation.Services
                     ? "DB_Process"
                     : row.BlockName.Trim();
 
-                GlobalDB existingDb = FindGlobalDbRecursive(plcSoftware.BlockGroup, blockName);
+                GlobalDB existingDb = FindPlcBlockRecursive(plcSoftware.BlockGroup, blockName) as GlobalDB;
                 row.StatusText = existingDb == null ? "Yeni Eklenecek" : "Blok Mevcut";
             }
         }
 
         private PlcTagTable FindTagTableRecursive(PlcTagTableGroup group, string tableName)
-{
-    if (group == null || string.IsNullOrWhiteSpace(tableName))
-        return null;
-
-    if (group.TagTables != null)
-    {
-        PlcTagTable direct = group.TagTables
-            .FirstOrDefault(t => string.Equals(t.Name, tableName, StringComparison.OrdinalIgnoreCase));
-        if (direct != null)
-            return direct;
-    }
-
-    if (group.Groups != null)
-    {
-        foreach (PlcTagTableGroup subGroup in group.Groups)
         {
-            PlcTagTable found = FindTagTableRecursive(subGroup, tableName);
-            if (found != null)
-                return found;
-        }
-    }
+            if (group == null || string.IsNullOrWhiteSpace(tableName))
+                return null;
 
-    return null;
-}
-
-private GlobalDB FindGlobalDbRecursive(PlcBlockGroup group, string blockName)
-{
-    if (group == null || string.IsNullOrWhiteSpace(blockName))
-        return null;
-
-    if (group.Blocks != null)
-    {
-        GlobalDB directDb = group.Blocks
-            .OfType<GlobalDB>()
-            .FirstOrDefault(b => string.Equals(b.Name, blockName, StringComparison.OrdinalIgnoreCase));
-        if (directDb != null)
-            return directDb;
-    }
-
-    if (group.Groups != null)
-    {
-        foreach (PlcBlockGroup subGroup in group.Groups)
-        {
-            GlobalDB found = FindGlobalDbRecursive(subGroup, blockName);
-            if (found != null)
-                return found;
-        }
-    }
-
-    return null;
-}
-
-        public string GetProjectPlcSoftwareSummary()
-        {
-            if (CurrentProject == null || CurrentProject.Devices == null)
-                return "Açık proje veya cihaz bulunamadı.";
-
-            var sb = new System.Text.StringBuilder();
-
-            foreach (Device dev in CurrentProject.Devices)
+            if (group.TagTables != null)
             {
-                if (dev == null) continue;
-                sb.AppendLine($"=== Device.Name: '{dev.Name}' ===");
-
-                PlcSoftware plc = GetPlcSoftware(dev);
-                if (plc == null)
-                {
-                    sb.AppendLine("  [PlcSoftware bulunamadı]");
-                    continue;
-                }
-
-                sb.AppendLine("  [Tag Tables & Tags]");
-                foreach (PlcTagTable table in plc.TagTableGroup.TagTables)
-                {
-                    sb.AppendLine($"    Table: '{table.Name}' (Tag sayısı: {table.Tags.Count})");
-                    foreach (PlcTag tag in table.Tags)
-                    {
-                        sb.AppendLine($"      - Tag: '{tag.Name}' | Type: '{tag.DataTypeName}' | Addr: '{tag.LogicalAddress}'");
-                    }
-                }
-
-                sb.AppendLine("  [Blocks]");
-                foreach (PlcBlock block in plc.BlockGroup.Blocks)
-                {
-                    string kind = block is GlobalDB ? "GlobalDB" : block.GetType().Name;
-                    sb.AppendLine($"    Block: '{block.Name}' ({kind})");
-                }
-
-                sb.AppendLine();
+                PlcTagTable direct = group.TagTables
+                    .FirstOrDefault(t => string.Equals(t.Name, tableName, StringComparison.OrdinalIgnoreCase));
+                if (direct != null)
+                    return direct;
             }
 
-            return sb.ToString();
+            if (group.Groups != null)
+            {
+                foreach (PlcTagTableGroup subGroup in group.Groups)
+                {
+                    PlcTagTable found = FindTagTableRecursive(subGroup, tableName);
+                    if (found != null)
+                        return found;
+                }
+            }
+
+            return null;
         }
 
     }
