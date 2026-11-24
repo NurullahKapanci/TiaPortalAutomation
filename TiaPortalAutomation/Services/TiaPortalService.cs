@@ -242,6 +242,8 @@ namespace TiaPortalAutomation.Services
                                 else
                                 {
                                     AddDeviceToProject(item.CurrentRow, existingByName);
+                                    Device newlyAdded = FindMatchingDevice(existingByName, item.CurrentRow.DeviceName);
+                                    ApplyDeviceConfiguration(newlyAdded, item.CurrentRow);
                                     addedCount++;
                                 }
                             }
@@ -615,10 +617,11 @@ namespace TiaPortalAutomation.Services
             try
             {
                 target.SetAttribute(attributeName, value);
+                System.Diagnostics.Debug.WriteLine($"[Openness OK] {attributeName} = '{value}'");
             }
-            catch
+            catch (Exception ex)
             {
-                // Sürüm/donanıma göre desteklenmeyen attribute'larda devam et
+                System.Diagnostics.Debug.WriteLine($"[Openness WARN] {attributeName} ('{value}') set edilemedi: {ex.Message}");
             }
         }
 
