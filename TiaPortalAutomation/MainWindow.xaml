@@ -278,8 +278,8 @@
                     <!-- 1. SEKME: Devices -->
                     <TabItem Header="Devices">
                         <DataGrid x:Name="GridDiffs"
-                  Style="{StaticResource DarkDataGridStyle}"
-                  ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
+                    Style="{StaticResource DarkDataGridStyle}"
+                    ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="145"/>
                                 <DataGridTextColumn Header="Cihaz Adı" Binding="{Binding DeviceName}" Width="160"/>
@@ -293,14 +293,33 @@
                         </DataGrid>
                     </TabItem>
 
-                    <!-- 2. SEKME: PLC Tags -->
+                    <!-- 2. SEKME: PLC Data Types -->
+                    <TabItem Header="PLC Data Types">
+                        <DataGrid x:Name="GridPlcDataTypes"
+                    Style="{StaticResource DarkDataGridStyle}"
+                    ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" IsReadOnly="True" Width="160" />
+                                <DataGridTextColumn Header="PlcDeviceName" Binding="{Binding PlcDeviceName, UpdateSourceTrigger=PropertyChanged}" Width="130" />
+                                <DataGridTextColumn Header="FolderPath" Binding="{Binding FolderPath, UpdateSourceTrigger=PropertyChanged}" Width="160" />
+                                <DataGridTextColumn Header="UdtName" Binding="{Binding UdtName, UpdateSourceTrigger=PropertyChanged}" Width="140" />
+                                <DataGridTextColumn Header="MemberName" Binding="{Binding MemberName, UpdateSourceTrigger=PropertyChanged}" Width="140" />
+                                <DataGridTextColumn Header="DataType" Binding="{Binding DataType, UpdateSourceTrigger=PropertyChanged}" Width="110" />
+                                <DataGridTextColumn Header="StartValue" Binding="{Binding StartValue, UpdateSourceTrigger=PropertyChanged}" Width="110" />
+                                <DataGridTextColumn Header="Comment" Binding="{Binding Comment, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </TabItem>
+
+                    <!-- 3. SEKME: PLC Tags -->
                     <TabItem Header="PLC Tags">
                         <DataGrid x:Name="GridPlcTags"
-                  Style="{StaticResource DarkDataGridStyle}"
-                  ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
+                    Style="{StaticResource DarkDataGridStyle}"
+                    ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="165"/>
                                 <DataGridTextColumn Header="PLC Cihazı" Binding="{Binding PlcDeviceName}" Width="150"/>
+                                <DataGridTextColumn Header="Klasör Yolu" Binding="{Binding FolderPath}" Width="160" />
                                 <DataGridTextColumn Header="Tag Tablosu" Binding="{Binding TagTableName}" Width="160"/>
                                 <DataGridTextColumn Header="Tag Adı" Binding="{Binding TagName}" Width="170"/>
                                 <DataGridTextColumn Header="Veri Tipi" Binding="{Binding DataType}" Width="105"/>
@@ -310,14 +329,15 @@
                         </DataGrid>
                     </TabItem>
 
-                    <!-- 3. SEKME: Data Blocks -->
+                    <!-- 4. SEKME: Data Blocks -->
                     <TabItem Header="Data Blocks">
                         <DataGrid x:Name="GridDataBlocks"
-                  Style="{StaticResource DarkDataGridStyle}"
-                  ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
+                    Style="{StaticResource DarkDataGridStyle}"
+                    ColumnHeaderStyle="{StaticResource DarkColumnHeaderStyle}">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Durum" Binding="{Binding StatusText}" Width="165"/>
                                 <DataGridTextColumn Header="PLC Cihazı" Binding="{Binding PlcDeviceName}" Width="150"/>
+                                <DataGridTextColumn Header="Klasör Yolu" Binding="{Binding FolderPath}" Width="160" />
                                 <DataGridTextColumn Header="Blok Adı" Binding="{Binding BlockName}" Width="150"/>
                                 <DataGridTextColumn Header="Alan Adı" Binding="{Binding FieldName}" Width="165"/>
                                 <DataGridTextColumn Header="Veri Tipi" Binding="{Binding DataType}" Width="105"/>
@@ -343,7 +363,7 @@
                                       Foreground="#E4E6EB" FontSize="12" Margin="0,6,0,0"/>
                         </StackPanel>
                     </Border>
-
+                    
                     <Button x:Name="BtnApplyChanges" Grid.Column="1" Content="Değişiklikleri Projeye Uygula"
                             Style="{StaticResource PrimaryButtonStyle}" IsEnabled="False" Click="BtnApplyChanges_Click"/>
                 </Grid>

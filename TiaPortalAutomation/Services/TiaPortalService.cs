@@ -4,6 +4,7 @@ using Siemens.Engineering.HW.Features;
 using Siemens.Engineering.SW;
 using Siemens.Engineering.SW.Blocks;
 using Siemens.Engineering.SW.Tags;
+using Siemens.Engineering.SW.Types;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -11,11 +12,23 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Windows.Documents;
+using System.Xml.Linq;
 using TiaPortalAutomation.Models;
 
 namespace TiaPortalAutomation.Services
 {
+    public enum GlobalDbConflictAction
+    {
+        KeepExisting,
+        MoveToTargetFolder,
+        Cancel
+    }
+    public enum PlcDataTypeConflictAction
+    {
+        KeepExisting,
+        OverwriteOrMove,
+        Cancel
+    }
     public class TiaPortalService : IDisposable
     {
         private TiaPortal _tiaInstance;
@@ -689,20 +702,22 @@ namespace TiaPortalAutomation.Services
 
             return null;
         }
-        
-        private PlcTagTable GetOrCreateTagTable(PlcSoftware plcSoftware, string tableName)
+
+        private PlcTagTable GetOrCreateTagTable(PlcSoftware plcSoftware, string tableName, string folderPath = null)
         {
             if (plcSoftware == null) return null;
 
             string cleanName = string.IsNullOrWhiteSpace(tableName) ? "Default tag table" : tableName.Trim();
+            PlcTagTableGroup targetGroup = GetOrCreateTagGroupPath(plcSoftware, folderPath);
+            if (targetGroup == null) return null;
 
-            var existing = plcSoftware.TagTableGroup.TagTables
+            var existing = targetGroup.TagTables
                 .FirstOrDefault(t => string.Equals(t.Name, cleanName, StringComparison.OrdinalIgnoreCase));
 
             if (existing != null)
                 return existing;
 
-            return plcSoftware.TagTableGroup.TagTables.Create(cleanName);
+            return targetGroup.TagTables.Create(cleanName);
         }
 
         public void CreateOrUpdatePlcTags(Device targetDevice, System.Collections.Generic.IEnumerable<PlcTagRowModel> tagRows)
@@ -714,7 +729,7 @@ namespace TiaPortalAutomation.Services
             {
                 if (row == null || string.IsNullOrWhiteSpace(row.TagName)) continue;
 
-                PlcTagTable tagTable = GetOrCreateTagTable(plcSoftware, row.TagTableName);
+                PlcTagTable tagTable = GetOrCreateTagTable(plcSoftware, row.TagTableName, row.FolderPath);
                 if (tagTable == null) continue;
 
                 string cleanTagName = row.TagName.Trim();
@@ -743,22 +758,100 @@ namespace TiaPortalAutomation.Services
                         existingTag.LogicalAddress = desiredAddress;
                     }
                 }
+
+                if (!string.IsNullOrWhiteSpace(row.Comment))
+                {
+                    SetMultilingualText(existingTag.Comment, row.Comment);
+                }
             }
         }
 
-        public GlobalDB CreateGlobalDbFromXml(PlcSoftware plcSoftware, string blockName, IEnumerable<DataBlockFieldModel> fields = null)
+        private static void SetMultilingualText(MultilingualText multilingualText, string text, string cultureName = "en-US")
+        {
+            if (multilingualText == null || string.IsNullOrWhiteSpace(text))
+                return;
+
+            string cleanText = text.Trim();
+
+            var items = multilingualText.Items.OfType<MultilingualTextItem>().ToList();
+            if (items.Count == 0)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Openness WARN] MultilingualText item bulunamadı ({cultureName}).");
+                return;
+            }
+
+            MultilingualTextItem targetItem = null;
+
+            foreach (var item in items)
+            {
+                try
+                {
+                    var langProp = item.GetType().GetProperty("Language");
+                    var langObj = langProp?.GetValue(item);
+                    var cultureProp = langObj?.GetType().GetProperty("Culture");
+                    var cultureObj = cultureProp?.GetValue(langObj);
+                    string itemCulture = cultureObj?.GetType().GetProperty("Name")?.GetValue(cultureObj)?.ToString();
+
+                    if (!string.IsNullOrWhiteSpace(itemCulture) &&
+                        string.Equals(itemCulture, cultureName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetItem = item;
+                        break;
+                    }
+                }
+                catch
+                {
+                    // Sürüm farklarında varsayılan item'a düş
+                }
+            }
+
+            targetItem = targetItem ?? items.FirstOrDefault();
+
+            if (targetItem != null && !string.Equals(targetItem.Text, cleanText, StringComparison.Ordinal))
+            {
+                targetItem.Text = cleanText;
+            }
+        }
+
+        public GlobalDB CreateGlobalDbFromXml(
+            PlcSoftware plcSoftware,
+            string blockName,
+            IEnumerable<DataBlockFieldModel> fields = null,
+            string folderPath = null,
+            Func<string, PlcBlockGroup, PlcBlockGroup, GlobalDbConflictAction> onExistingBlock = null)
         {
             if (plcSoftware == null || plcSoftware.BlockGroup == null || string.IsNullOrWhiteSpace(blockName))
                 return null;
 
             string cleanName = blockName.Trim();
+            PlcBlockGroup targetGroup = GetOrCreateBlockGroupPath(plcSoftware, folderPath);
+            if (targetGroup == null)
+                return null;
 
-            // Önce varsa mevcut bloğu döndür
+            // Blok proje ağacında (herhangi bir klasörde) zaten var mı kontrol et
             PlcBlock existing = FindPlcBlockRecursive(plcSoftware.BlockGroup, cleanName);
             if (existing is GlobalDB existingDb)
-                return existingDb;
+            {
+                if (onExistingBlock == null)
+                    return existingDb;
 
-            // Geçerli bir TIA Portal V21 Global DB XML'i üret ve Import et
+                PlcBlockGroup currentParentGroup = existing.Parent as PlcBlockGroup;
+                GlobalDbConflictAction decision = onExistingBlock(cleanName, currentParentGroup, targetGroup);
+
+                switch (decision)
+                {
+                    case GlobalDbConflictAction.KeepExisting:
+                        return existingDb;
+
+                    case GlobalDbConflictAction.Cancel:
+                        return null;
+
+                    case GlobalDbConflictAction.MoveToTargetFolder:
+                        // Openness API'de PlcBlock taşıma davranışı için aşağıda birlikte netleştirelim
+                        return existingDb;
+                }
+            }
+
             string tempXmlPath = System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(),
                 $"{cleanName}_{Guid.NewGuid():N}.xml");
@@ -768,7 +861,7 @@ namespace TiaPortalAutomation.Services
                 string xmlContent = BuildGlobalDbXml(cleanName, fields);
                 System.IO.File.WriteAllText(tempXmlPath, xmlContent, System.Text.Encoding.UTF8);
 
-                IList<PlcBlock> importedBlocks = plcSoftware.BlockGroup.Blocks.Import(
+                IList<PlcBlock> importedBlocks = targetGroup.Blocks.Import(
                     new System.IO.FileInfo(tempXmlPath),
                     Siemens.Engineering.ImportOptions.Override);
 
@@ -781,8 +874,7 @@ namespace TiaPortalAutomation.Services
                     }
                 }
 
-                // Import sonrası koleksiyondan tekrar bul
-                PlcBlock afterImport = FindPlcBlockRecursive(plcSoftware.BlockGroup, cleanName);
+                PlcBlock afterImport = FindPlcBlockRecursive(targetGroup, cleanName);
                 return afterImport as GlobalDB;
             }
             finally
@@ -814,13 +906,29 @@ namespace TiaPortalAutomation.Services
                         ?? field.GetType().GetProperty("Datatype")?.GetValue(field)?.ToString()
                         ?? "Bool";
 
+                    string rawComment = field.GetType().GetProperty("Comment")?.GetValue(field)?.ToString();
+
                     if (string.IsNullOrWhiteSpace(rawMemberName))
                         continue;
 
                     string safeMemberName = System.Security.SecurityElement.Escape(rawMemberName.Trim());
                     string safeDataType = System.Security.SecurityElement.Escape(rawDataType.Trim());
+                    string safeComment = !string.IsNullOrWhiteSpace(rawComment)
+                        ? System.Security.SecurityElement.Escape(rawComment.Trim())
+                        : null;
 
-                    membersBuilder.AppendLine($"            <Member Name=\"{safeMemberName}\" Datatype=\"{safeDataType}\" />");
+                    if (!string.IsNullOrEmpty(safeComment))
+                    {
+                        membersBuilder.AppendLine($@"            <Member Name=""{safeMemberName}"" Datatype=""{safeDataType}"">
+              <Comment>
+                <MultiLanguageText Lang=""en-US"">{safeComment}</MultiLanguageText>
+              </Comment>
+            </Member>");
+                    }
+                    else
+                    {
+                        membersBuilder.AppendLine($@"            <Member Name=""{safeMemberName}"" Datatype=""{safeDataType}"" />");
+                    }
                 }
             }
 
@@ -907,8 +1015,8 @@ namespace TiaPortalAutomation.Services
         }
 
         public void EvaluatePlcTagRowsStatus(
-            IEnumerable<PlcTagRowModel> tagRows,
-            IDictionary<string, Device> projectDevicesByName)
+    IEnumerable<PlcTagRowModel> tagRows,
+    IDictionary<string, Device> projectDevicesByName)
         {
             if (tagRows == null) return;
 
@@ -954,7 +1062,18 @@ namespace TiaPortalAutomation.Services
                     ? "Default tag table"
                     : row.TagTableName.Trim();
 
-                PlcTagTable tagTable = FindTagTableRecursive(plcSoftware.TagTableGroup, tableName);
+                PlcTagTable tagTable;
+                if (!string.IsNullOrWhiteSpace(row.FolderPath))
+                {
+                    PlcTagTableGroup targetGroup = FindTagGroupPath(plcSoftware, row.FolderPath);
+                    tagTable = targetGroup?.TagTables?
+                        .FirstOrDefault(t => string.Equals(t.Name, tableName, StringComparison.OrdinalIgnoreCase));
+                }
+                else
+                {
+                    tagTable = FindTagTableRecursive(plcSoftware.TagTableGroup, tableName);
+                }
+
                 if (tagTable == null)
                 {
                     row.StatusText = "Yeni Eklenecek";
@@ -970,7 +1089,7 @@ namespace TiaPortalAutomation.Services
                 {
                     row.StatusText = "Yeni Eklenecek";
                     continue;
-                }
+                } 
 
                 string desiredDataType = string.IsNullOrWhiteSpace(row.DataType) ? "Bool" : row.DataType.Trim();
                 string desiredAddress = row.LogicalAddress != null ? row.LogicalAddress.Trim() : string.Empty;
@@ -985,8 +1104,8 @@ namespace TiaPortalAutomation.Services
         }
 
         public void EvaluateDataBlockRowsStatus(
-            IEnumerable<DataBlockFieldModel> dbRows,
-            IDictionary<string, Device> projectDevicesByName)
+    IEnumerable<DataBlockFieldModel> dbRows,
+    IDictionary<string, Device> projectDevicesByName)
         {
             if (dbRows == null) return;
 
@@ -1022,7 +1141,7 @@ namespace TiaPortalAutomation.Services
                     continue;
                 }
 
-                if (plcSoftware.TagTableGroup == null)
+                if (plcSoftware.BlockGroup == null)
                 {
                     row.StatusText = "Blok Grubu Yok";
                     continue;
@@ -1061,6 +1180,427 @@ namespace TiaPortalAutomation.Services
             }
 
             return null;
+        }
+
+
+        private static IEnumerable<string> SplitFolderSegments(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                return Enumerable.Empty<string>();
+
+            return folderPath
+                .Replace('\\', '/')
+                .Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => s.Trim())
+                .Where(s => !string.IsNullOrWhiteSpace(s));
+        }
+
+        private PlcBlockGroup GetOrCreateBlockGroupPath(PlcSoftware plcSoftware, string folderPath)
+        {
+            if (plcSoftware == null) return null;
+
+            PlcBlockGroup currentGroup = plcSoftware.BlockGroup;
+            foreach (string segment in SplitFolderSegments(folderPath))
+            {
+                if (currentGroup == null) return null;
+
+                PlcBlockGroup nextGroup = currentGroup.Groups
+                    .FirstOrDefault(g => string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+                if (nextGroup == null)
+                    nextGroup = currentGroup.Groups.Create(segment);
+
+                currentGroup = nextGroup;
+            }
+
+            return currentGroup;
+        }
+
+        private PlcTagTableGroup GetOrCreateTagGroupPath(PlcSoftware plcSoftware, string folderPath)
+        {
+            if (plcSoftware == null) return null;
+
+            PlcTagTableGroup currentGroup = plcSoftware.TagTableGroup;
+            foreach (string segment in SplitFolderSegments(folderPath))
+            {
+                if (currentGroup == null) return null;
+
+                PlcTagTableGroup nextGroup = currentGroup.Groups
+                    .FirstOrDefault(g => string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+                if (nextGroup == null)
+                    nextGroup = currentGroup.Groups.Create(segment);
+
+                currentGroup = nextGroup;
+            }
+
+            return currentGroup;
+        }
+
+        private PlcTagTableGroup FindTagGroupPath(PlcSoftware plcSoftware, string folderPath)
+        {
+            if (plcSoftware?.TagTableGroup == null) return null;
+
+            PlcTagTableGroup current = plcSoftware.TagTableGroup;
+            foreach (string segment in SplitFolderSegments(folderPath))
+            {
+                current = current.Groups?
+                    .FirstOrDefault(g => string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+                if (current == null)
+                    return null;
+            }
+
+            return current;
+        }
+
+        public PlcTypeGroup GetOrCreateTypeGroupPath(PlcSoftware plcSoftware, string folderPath)
+        {
+            if (plcSoftware == null)
+                throw new ArgumentNullException("plcSoftware");
+
+            IEnumerable<string> segments = SplitFolderSegments(folderPath);
+            if (segments == null)
+                return plcSoftware.TypeGroup;
+
+            PlcTypeUserGroup currentUserGroup = null;
+
+            foreach (string segment in segments)
+            {
+                if (currentUserGroup == null)
+                {
+                    PlcTypeUserGroup existingRootGroup = plcSoftware.TypeGroup.Groups
+                        .FirstOrDefault(g => string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+                    currentUserGroup = existingRootGroup != null
+                        ? existingRootGroup
+                        : plcSoftware.TypeGroup.Groups.Create(segment);
+                }
+                else
+                {
+                    PlcTypeUserGroup existingSubGroup = currentUserGroup.Groups
+                        .FirstOrDefault(g => string.Equals(g.Name, segment, StringComparison.OrdinalIgnoreCase));
+
+                    currentUserGroup = existingSubGroup != null
+                        ? existingSubGroup
+                        : currentUserGroup.Groups.Create(segment);
+                }
+            }
+
+            return currentUserGroup != null ? (PlcTypeGroup)currentUserGroup : plcSoftware.TypeGroup;
+        }
+        
+
+        public void CreateOrUpdatePlcDataTypes(
+            Device targetDevice,
+            IEnumerable<PlcDataTypeMemberModel> udtRows,
+            Func<string, string, string, PlcDataTypeConflictAction> onExistingUdt = null)
+        {
+            if (targetDevice == null)
+                throw new ArgumentNullException("targetDevice");
+
+            if (udtRows == null)
+                return;
+
+            PlcSoftware plcSoftware = GetPlcSoftware(targetDevice);
+            if (plcSoftware == null)
+                throw new InvalidOperationException(string.Format("'{0}' cihazında PlcSoftware bulunamadı.", targetDevice.Name));
+
+            IEnumerable<IGrouping<string, PlcDataTypeMemberModel>> validGroups = udtRows
+                .Where(r => r != null &&
+                            !string.IsNullOrWhiteSpace(r.UdtName) &&
+                            !string.IsNullOrWhiteSpace(r.MemberName))
+                .GroupBy(r => r.UdtName.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (IGrouping<string, PlcDataTypeMemberModel> group in validGroups)
+            {
+                string udtName = group.Key;
+                List<PlcDataTypeMemberModel> members = group.ToList();
+
+                string rawFolder = members
+                    .Select(m => m.FolderPath)
+                    .FirstOrDefault(fp => !string.IsNullOrWhiteSpace(fp));
+
+                string targetFolderPath = NormalizeUdtFolderPath(rawFolder);
+                PlcType existingType = FindPlcTypeRecursive(plcSoftware.TypeGroup, udtName);
+
+                if (existingType != null)
+                {
+                    string existingPath = GetPlcTypeGroupPathText(existingType);
+                    string targetPathDisplay = string.IsNullOrWhiteSpace(targetFolderPath)
+                        ? "PLC data types"
+                        : "PLC data types/" + targetFolderPath;
+
+                    PlcDataTypeConflictAction decision = onExistingUdt != null
+                        ? onExistingUdt(udtName, existingPath, targetPathDisplay)
+                        : PlcDataTypeConflictAction.KeepExisting;
+
+                    if (decision == PlcDataTypeConflictAction.Cancel)
+                        throw new OperationCanceledException(string.Format("'{0}' PLC Data Type işlemi kullanıcı tarafından iptal edildi.", udtName));
+
+                    if (decision == PlcDataTypeConflictAction.KeepExisting)
+                        continue;
+
+                    existingType.Delete();
+                }
+
+                PlcTypeGroup targetGroup = GetOrCreateTypeGroupPath(plcSoftware, targetFolderPath);
+                string xmlContent = BuildPlcDataTypeXml(udtName, members);
+
+                string tempFile = Path.Combine(Path.GetTempPath(), string.Format("udt_{0}_{1:N}.xml", udtName, Guid.NewGuid()));
+                try
+                {
+                    File.WriteAllText(tempFile, xmlContent, new UTF8Encoding(false));
+                    targetGroup.Types.Import(new FileInfo(tempFile), ImportOptions.Override);
+                }
+                finally
+                {
+                    if (File.Exists(tempFile))
+                        File.Delete(tempFile);
+                }
+            }
+        }
+
+        public void EvaluatePlcDataTypeRowsStatus(Device targetDevice, IEnumerable<PlcDataTypeMemberModel> rows)
+        {
+            if (rows == null)
+                return;
+
+            List<PlcDataTypeMemberModel> rowList = rows.Where(r => r != null).ToList();
+            PlcSoftware plcSoftware = targetDevice != null ? GetPlcSoftware(targetDevice) : null;
+
+            Dictionary<string, string> udtFolderMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (PlcDataTypeMemberModel r in rowList.Where(x => !string.IsNullOrWhiteSpace(x.UdtName)))
+            {
+                string key = r.UdtName.Trim();
+                string normalized = NormalizeUdtFolderPath(r.FolderPath);
+                if (!udtFolderMap.ContainsKey(key))
+                    udtFolderMap[key] = normalized;
+            }
+
+            foreach (PlcDataTypeMemberModel row in rowList)
+            {
+                if (string.IsNullOrWhiteSpace(row.PlcDeviceName) ||
+                    string.IsNullOrWhiteSpace(row.UdtName) ||
+                    string.IsNullOrWhiteSpace(row.MemberName))
+                {
+                    row.StatusText = "Eksik Satır";
+                    continue;
+                }
+
+                string udtKey = row.UdtName.Trim();
+                string rowFolder = NormalizeUdtFolderPath(row.FolderPath);
+
+                string primaryFolder;
+                bool hasFolderMismatch = udtFolderMap.TryGetValue(udtKey, out primaryFolder) &&
+                                         !string.Equals(primaryFolder, rowFolder, StringComparison.OrdinalIgnoreCase);
+
+                if (plcSoftware == null)
+                {
+                    row.StatusText = hasFolderMismatch ? "Farklı Klasör Uyarısı" : "Yeni Eklenecek";
+                    continue;
+                }
+
+                PlcType existingType = FindPlcTypeRecursive(plcSoftware.TypeGroup, udtKey);
+                if (existingType == null)
+                {
+                    row.StatusText = hasFolderMismatch ? "Farklı Klasör Uyarısı" : "Yeni Eklenecek";
+                }
+                else
+                {
+                    string existingPath = GetPlcTypeGroupPathText(existingType);
+                    string expectedPath = string.IsNullOrWhiteSpace(rowFolder)
+                        ? "PLC data types"
+                        : "PLC data types/" + rowFolder;
+
+                    bool locationMatches = string.Equals(existingPath, expectedPath, StringComparison.OrdinalIgnoreCase);
+                    if (!locationMatches)
+                        row.StatusText = "Konum Farklı";
+                    else if (hasFolderMismatch)
+                        row.StatusText = "UDT Mevcut (Farklı Klasör Satırı)";
+                    else
+                        row.StatusText = "UDT Mevcut";
+                }
+            }
+        }
+
+        private static string NormalizeUdtFolderPath(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                return string.Empty;
+
+            string[] parts = folderPath
+                .Replace('\\', '/')
+                .Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+
+            List<string> cleaned = new List<string>();
+            foreach (string part in parts)
+            {
+                string trimmed = part.Trim();
+                if (!string.IsNullOrWhiteSpace(trimmed))
+                    cleaned.Add(trimmed);
+            }
+
+            return string.Join("/", cleaned);
+        }
+
+        private static PlcType FindPlcTypeRecursive(PlcTypeGroup group, string udtName)
+        {
+            if (group == null)
+                return null;
+
+            PlcType direct = group.Types.FirstOrDefault(t =>
+                string.Equals(t.Name, udtName, StringComparison.OrdinalIgnoreCase));
+
+            if (direct != null)
+                return direct;
+
+            foreach (PlcTypeUserGroup subGroup in group.Groups)
+            {
+                PlcType found = FindPlcTypeRecursive(subGroup, udtName);
+                if (found != null)
+                    return found;
+            }
+
+            return null;
+        }
+
+        private static string GetPlcTypeGroupPathText(PlcType plcType)
+        {
+            if (plcType == null)
+                return "PLC data types";
+
+            Stack<string> segments = new Stack<string>();
+            PlcTypeUserGroup parent = plcType.Parent as PlcTypeUserGroup;
+
+            while (parent != null)
+            {
+                segments.Push(parent.Name);
+                parent = parent.Parent as PlcTypeUserGroup;
+            }
+
+            return segments.Count == 0
+                ? "PLC data types"
+                : "PLC data types/" + string.Join("/", segments);
+        }
+
+        private static string BuildPlcDataTypeXml(string udtName, List<PlcDataTypeMemberModel> members)
+        {
+            XNamespace ifaceNs = "http://www.siemens.com/automation/Openness/SW/Interface/v5";
+
+            XElement sectionEl = new XElement(
+                ifaceNs + "Section",
+                new XAttribute("Name", "None")
+            );
+
+            if (members != null)
+            {
+                for (int i = 0; i < members.Count; i++)
+                {
+                    PlcDataTypeMemberModel m = members[i];
+                    if (m == null || string.IsNullOrWhiteSpace(m.MemberName))
+                        continue;
+
+                    string dataTypeName = string.IsNullOrWhiteSpace(m.DataType) ? "Bool" : m.DataType.Trim();
+
+                    XElement memberEl = new XElement(
+                        ifaceNs + "Member",
+                        new XAttribute("Name", m.MemberName.Trim()),
+                        new XAttribute("Datatype", dataTypeName)
+                    );
+
+                    if (!string.IsNullOrWhiteSpace(m.StartValue))
+                    {
+                        memberEl.Add(new XElement(ifaceNs + "StartValue", m.StartValue.Trim()));
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(m.Comment))
+                    {
+                        memberEl.Add(new XElement(
+                            ifaceNs + "Comment",
+                            new XElement(
+                                ifaceNs + "MultiLanguageText",
+                                new XAttribute("Lang", "en-US"),
+                                m.Comment.Trim()
+                            )
+                        ));
+                    }
+
+                    sectionEl.Add(memberEl);
+                }
+            }
+
+            XElement sectionsEl = new XElement(
+                ifaceNs + "Sections",
+                sectionEl
+            );
+
+            XElement commentItemEl = new XElement(
+                "MultilingualTextItem",
+                new XAttribute("ID", "2"),
+                new XAttribute("CompositionName", "Items"),
+                new XElement(
+                    "AttributeList",
+                    new XElement("Culture", "en-US"),
+                    new XElement("Text", string.Empty)
+                )
+            );
+
+            XElement commentTextEl = new XElement(
+                "MultilingualText",
+                new XAttribute("ID", "1"),
+                new XAttribute("CompositionName", "Comment"),
+                new XElement("ObjectList", commentItemEl)
+            );
+
+            XElement titleItemEl = new XElement(
+                "MultilingualTextItem",
+                new XAttribute("ID", "4"),
+                new XAttribute("CompositionName", "Items"),
+                new XElement(
+                    "AttributeList",
+                    new XElement("Culture", "en-US"),
+                    new XElement("Text", string.Empty)
+                )
+            );
+
+            XElement titleTextEl = new XElement(
+                "MultilingualText",
+                new XAttribute("ID", "3"),
+                new XAttribute("CompositionName", "Title"),
+                new XElement("ObjectList", titleItemEl)
+            );
+
+            XElement plcStructEl = new XElement(
+                "SW.Types.PlcStruct",
+                new XAttribute("ID", "0"),
+                new XElement(
+                    "AttributeList",
+                    new XElement(
+                        "Interface",
+                        sectionsEl
+                    ),
+                    new XElement("IsFailsafeCompliant", "false"),
+                    new XElement("Name", udtName ?? string.Empty),
+                    new XElement("Namespace", string.Empty)
+                ),
+                new XElement(
+                    "ObjectList",
+                    commentTextEl,
+                    titleTextEl
+                )
+            );
+
+            XDocument doc = new XDocument(
+                new XDeclaration("1.0", "utf-8", null),
+                new XElement(
+                    "Document",
+                    new XElement("Engineering", new XAttribute("version", "V21")),
+                    plcStructEl
+                )
+            );
+
+            return doc.ToString(SaveOptions.DisableFormatting);
         }
 
     }

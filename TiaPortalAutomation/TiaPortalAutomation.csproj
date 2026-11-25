@@ -126,6 +126,7 @@
     <Compile Include="Models\DataBlockFieldModel.cs" />
     <Compile Include="Models\DeviceDiffItem.cs" />
     <Compile Include="Models\DeviceRowModel.cs" />
+    <Compile Include="Models\PlcDataTypeMemberModel.cs" />
     <Compile Include="Models\PlcTagRowModel.cs" />
     <Compile Include="Services\ExcelDeviceService.cs" />
     <Compile Include="Services\TiaPortalService.cs" />
