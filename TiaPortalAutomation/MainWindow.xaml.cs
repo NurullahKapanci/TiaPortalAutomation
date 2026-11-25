@@ -1,4 +1,5 @@
-﻿using Microsoft.Win32;
+﻿using ClosedXML.Excel;
+using Microsoft.Win32;
 using Siemens.Engineering;
 using Siemens.Engineering.HW;
 using Siemens.Engineering.HW.Features;
@@ -6,6 +7,7 @@ using Siemens.Engineering.SW;
 using Siemens.Engineering.SW.Blocks;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -23,6 +25,7 @@ namespace TiaPortalAutomation
         private List<PlcTagRowModel> _currentPlcTags = new List<PlcTagRowModel>();
         private List<DataBlockFieldModel> _currentDbFields = new List<DataBlockFieldModel>();
         private string _currentSnapshotPath;
+        public ObservableCollection<PlcDataTypeMemberModel> PlcDataTypes { get; set; }
 
         public MainWindow()
         {
@@ -257,7 +260,33 @@ namespace TiaPortalAutomation
                     }
                 }
 
-                // PLC Tags ve Data Blocks sayfalarını oku, durumlarını hesapla ve tablolara bağla
+                // PLC Data Types, PLC Tags ve Data Blocks sayfalarını oku, durumlarını hesapla ve tablolara bağla
+                InitializePlcDataTypesCollection();
+                PlcDataTypes.Clear();
+
+                List<PlcDataTypeMemberModel> loadedUdts = _excelService.ReadPlcDataTypesFromExcel(excelPath);
+                if (loadedUdts != null)
+                {
+                    for (int i = 0; i < loadedUdts.Count; i++)
+                    {
+                        PlcDataTypes.Add(loadedUdts[i]);
+                    }
+                }
+
+                foreach (IGrouping<string, PlcDataTypeMemberModel> grp in PlcDataTypes
+                    .Where(r => r != null)
+                    .GroupBy(r => (r.PlcDeviceName ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    Device targetDevice = ResolveTargetDevice(projectDevicesByName, grp.Key);
+                    _tiaService.EvaluatePlcDataTypeRowsStatus(targetDevice, grp);
+                }
+
+                if (GridPlcDataTypes != null)
+                {
+                    GridPlcDataTypes.ItemsSource = null;
+                    GridPlcDataTypes.ItemsSource = PlcDataTypes;
+                }
+
                 _currentPlcTags = _excelService.ReadPlcTagsFromExcel(excelPath);
                 _currentDbFields = _excelService.ReadDataBlockFieldsFromExcel(excelPath);
 
@@ -297,7 +326,9 @@ namespace TiaPortalAutomation
                     d.Status == DeviceDiffStatus.Modified ||
                     d.Status == DeviceDiffStatus.Removed);
 
-                bool hasSoftwareRows = (_currentPlcTags != null && _currentPlcTags.Count > 0) ||
+                bool hasUdtRows = PlcDataTypes != null && PlcDataTypes.Count > 0;
+                bool hasSoftwareRows = hasUdtRows ||
+                                       (_currentPlcTags != null && _currentPlcTags.Count > 0) ||
                                        (_currentDbFields != null && _currentDbFields.Count > 0);
 
                 BtnApplyChanges.IsEnabled = hasDeviceDiff || hasSoftwareRows;
@@ -305,10 +336,11 @@ namespace TiaPortalAutomation
                 int added = _currentDiffs.Count(d => d.Status == DeviceDiffStatus.Added);
                 int modified = _currentDiffs.Count(d => d.Status == DeviceDiffStatus.Modified);
                 int removed = removedItems.Count;
+                int udtCount = PlcDataTypes != null ? PlcDataTypes.Count : 0;
                 int tagCount = _currentPlcTags != null ? _currentPlcTags.Count : 0;
                 int dbCount = _currentDbFields != null ? _currentDbFields.Count : 0;
 
-                TxtStatus.Text = $"Analiz tamamlandı -> Yeni: {added}, Değişen: {modified}, Silinen: {removed} | Tag: {tagCount}, DB Satırı: {dbCount}";
+                TxtStatus.Text = $"Analiz tamamlandı -> Yeni: {added}, Değişen: {modified}, Silinen: {removed} | UDT: {udtCount}, Tag: {tagCount}, DB Satırı: {dbCount}";
             }
             catch (Exception ex)
             {
@@ -321,14 +353,15 @@ namespace TiaPortalAutomation
             bool hasDeviceDiffs = _currentDiffs != null && _currentDiffs.Count > 0;
             bool hasTagRows = _currentPlcTags != null && _currentPlcTags.Count > 0;
             bool hasDbRows = _currentDbFields != null && _currentDbFields.Count > 0;
+            bool hasUdtRows = PlcDataTypes != null && PlcDataTypes.Count > 0;
 
-            if (!hasDeviceDiffs && !hasTagRows && !hasDbRows)
+            if (!hasDeviceDiffs && !hasTagRows && !hasDbRows && !hasUdtRows)
                 return;
 
             bool deleteRemoved = ChkDeleteRemovedDevices.IsChecked == true;
             var removedItems = _currentDiffs != null
-        ? _currentDiffs.Where(d => d.Status == DeviceDiffStatus.Removed).ToList()
-        : new List<DeviceDiffItem>();
+                ? _currentDiffs.Where(d => d.Status == DeviceDiffStatus.Removed).ToList()
+                : new List<DeviceDiffItem>();
 
             if (removedItems.Count > 0)
             {
@@ -369,10 +402,32 @@ namespace TiaPortalAutomation
                     }
                 }
 
+                int appliedUdtDevices = 0;
                 int appliedTagDevices = 0;
                 int appliedDbDevices = 0;
 
-                // PLC Tags satırlarını cihazlara göre gruplayıp projeye uygula
+                // 1. PLC Data Types (UDT'ler önce oluşturulur ki Tag/DB referansları hazır olsun)
+                if (hasUdtRows)
+                {
+                    var udtGroups = PlcDataTypes
+                        .Where(r => r != null && !string.IsNullOrWhiteSpace(r.PlcDeviceName))
+                        .GroupBy(r => r.PlcDeviceName.Trim(), StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var grp in udtGroups)
+                    {
+                        Device targetDevice = ResolveTargetDevice(projectDevicesByName, grp.Key);
+                        if (targetDevice != null)
+                        {
+                            _tiaService.CreateOrUpdatePlcDataTypes(
+                                targetDevice,
+                                grp,
+                                PromptForExistingPlcDataType);
+                            appliedUdtDevices++;
+                        }
+                    }
+                }
+
+                // 2. PLC Tags satırlarını cihazlara göre gruplayıp projeye uygula
                 if (hasTagRows)
                 {
                     var tagGroups = _currentPlcTags
@@ -390,7 +445,7 @@ namespace TiaPortalAutomation
                     }
                 }
 
-                // DataBlock satırlarını cihazlara göre gruplayıp mevcut GlobalDB'ler için işle
+                // 3. DataBlock satırlarını cihazlara göre gruplayıp mevcut GlobalDB'ler için işle
                 if (hasDbRows)
                 {
                     var dbGroups = _currentDbFields
@@ -426,7 +481,7 @@ namespace TiaPortalAutomation
 
                                             // Zaten aynı klasördeyse sessizce mevcut bloğu koru
                                             if (string.Equals(currentPath, targetPath, StringComparison.OrdinalIgnoreCase))
-                                                return TiaPortalService.GlobalDbConflictAction.KeepExisting;
+                                                return GlobalDbConflictAction.KeepExisting;
 
                                             string msg =
                                                 $"'{blockName}' bloğu projede zaten mevcut.\n" +
@@ -443,15 +498,15 @@ namespace TiaPortalAutomation
                                                 MessageBoxImage.Warning);
 
                                             if (res == MessageBoxResult.Yes)
-                                                return TiaPortalService.GlobalDbConflictAction.MoveToTargetFolder;
+                                                return GlobalDbConflictAction.MoveToTargetFolder;
 
                                             if (res == MessageBoxResult.Cancel)
                                             {
                                                 cancelRequested = true;
-                                                return TiaPortalService.GlobalDbConflictAction.Cancel;
+                                                return GlobalDbConflictAction.Cancel;
                                             }
 
-                                            return TiaPortalService.GlobalDbConflictAction.KeepExisting;
+                                            return GlobalDbConflictAction.KeepExisting;
                                         });
 
                                     if (cancelRequested)
@@ -507,7 +562,24 @@ namespace TiaPortalAutomation
                 RemovedWarningPanel.Visibility = Visibility.Collapsed;
                 ChkDeleteRemovedDevices.IsChecked = false;
 
-                // Tag ve DataBlock durumlarını yeniden değerlendirip tablolara yansıt
+                // UDT, Tag ve DataBlock durumlarını yeniden değerlendirip tablolara yansıt
+                if (hasUdtRows)
+                {
+                    foreach (var grp in PlcDataTypes
+                        .Where(r => r != null)
+                        .GroupBy(r => (r.PlcDeviceName ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase))
+                    {
+                        Device targetDevice = ResolveTargetDevice(projectDevicesByName, grp.Key);
+                        _tiaService.EvaluatePlcDataTypeRowsStatus(targetDevice, grp);
+                    }
+
+                    if (GridPlcDataTypes != null)
+                    {
+                        GridPlcDataTypes.ItemsSource = null;
+                        GridPlcDataTypes.ItemsSource = PlcDataTypes;
+                    }
+                }
+
                 _tiaService.EvaluatePlcTagRowsStatus(_currentPlcTags, projectDevicesByName);
                 _tiaService.EvaluateDataBlockRowsStatus(_currentDbFields, projectDevicesByName);
 
@@ -518,8 +590,8 @@ namespace TiaPortalAutomation
                 GridDataBlocks.ItemsSource = _currentDbFields;
 
                 string summary = string.IsNullOrWhiteSpace(deviceSummary)
-                    ? $"İşlem tamamlandı -> Tag işlenen cihaz: {appliedTagDevices}, DB kontrol edilen cihaz: {appliedDbDevices}"
-                    : $"{deviceSummary}\nTag işlenen cihaz: {appliedTagDevices}, DB kontrol edilen cihaz: {appliedDbDevices}";
+                    ? $"İşlem tamamlandı -> UDT cihaz: {appliedUdtDevices}, Tag cihaz: {appliedTagDevices}, DB kontrol edilen cihaz: {appliedDbDevices}"
+                    : $"{deviceSummary}\nUDT cihaz: {appliedUdtDevices}, Tag cihaz: {appliedTagDevices}, DB kontrol edilen cihaz: {appliedDbDevices}";
 
                 SetLoadingState(false, summary);
                 MessageBox.Show(summary, "İşlem Tamamlandı", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -601,6 +673,51 @@ namespace TiaPortalAutomation
                 return "Program blocks";
 
             return "Program blocks/" + string.Join("/", segments);
+        }
+
+        private void InitializePlcDataTypesCollection()
+        {
+            if (PlcDataTypes == null)
+            {
+                PlcDataTypes = new ObservableCollection<PlcDataTypeMemberModel>();
+            }
+
+            if (GridPlcDataTypes != null && GridPlcDataTypes.ItemsSource == null)
+            {
+                GridPlcDataTypes.ItemsSource = PlcDataTypes;
+            }
+        }
+
+        private PlcDataTypeConflictAction PromptForExistingPlcDataType(
+            string udtName,
+            string existingPath,
+            string targetPath)
+        {
+            string message = string.Format(
+                "Projede '{0}' adında bir PLC Data Type zaten mevcut.\n\n" +
+                "Mevcut Konum: {1}\n" +
+                "Hedef Konum: {2}\n\n" +
+                "Evet: Mevcut UDT'yi üzerine yaz / hedef klasöre taşı\n" +
+                "Hayır: Mevcut UDT'yi koru (atla)\n" +
+                "İptal: Tüm uygulama işlemini iptal et",
+                udtName,
+                existingPath,
+                targetPath);
+
+            MessageBoxResult result = MessageBox.Show(
+                this,
+                message,
+                "PLC Data Type Çakışması",
+                MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Question);
+
+            if (result == MessageBoxResult.Yes)
+                return PlcDataTypeConflictAction.OverwriteOrMove;
+
+            if (result == MessageBoxResult.Cancel)
+                return PlcDataTypeConflictAction.Cancel;
+
+            return PlcDataTypeConflictAction.KeepExisting;
         }
 
     }

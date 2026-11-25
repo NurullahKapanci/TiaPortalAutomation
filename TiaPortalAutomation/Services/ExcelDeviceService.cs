@@ -36,7 +36,45 @@ namespace TiaPortalAutomation.Services
                 wsDevices.Cell(2, 7).Value = "Ana hat kontrol CPU";
                 wsDevices.Columns().AdjustToContents();
 
-                // 2. PlcTags Sayfası
+                // 2. PlcDataTypes Sayfası (PlcTags sayfasından önce)
+                var wsUdt = wb.Worksheets.Add("PlcDataTypes");
+                string[] udtHeaders = { "PlcDeviceName", "FolderPath", "UdtName", "MemberName", "DataType", "StartValue", "Comment" };
+                WriteHeaderRow(wsUdt, udtHeaders);
+
+                wsUdt.Cell(2, 1).Value = "PLC_Hat1";
+                wsUdt.Cell(2, 2).Value = "Hat1/Konveyor";
+                wsUdt.Cell(2, 3).Value = "UDT_Motor";
+                wsUdt.Cell(2, 4).Value = "RunCmd";
+                wsUdt.Cell(2, 5).Value = "Bool";
+                wsUdt.Cell(2, 6).Value = "false";
+                wsUdt.Cell(2, 7).Value = "Motor calistirma komutu";
+
+                wsUdt.Cell(3, 1).Value = "PLC_Hat1";
+                wsUdt.Cell(3, 2).Value = "Hat1/Konveyor";
+                wsUdt.Cell(3, 3).Value = "UDT_Motor";
+                wsUdt.Cell(3, 4).Value = "IsRunning";
+                wsUdt.Cell(3, 5).Value = "Bool";
+                wsUdt.Cell(3, 6).Value = "false";
+                wsUdt.Cell(3, 7).Value = "Motor calisiyor bilgisi";
+
+                wsUdt.Cell(4, 1).Value = "PLC_Hat1";
+                wsUdt.Cell(4, 2).Value = "Hat1/Konveyor";
+                wsUdt.Cell(4, 3).Value = "UDT_Motor";
+                wsUdt.Cell(4, 4).Value = "TargetSpeed";
+                wsUdt.Cell(4, 5).Value = "Real";
+                wsUdt.Cell(4, 6).Value = "0.0";
+                wsUdt.Cell(4, 7).Value = "Hedef hiz (rpm)";
+
+                wsUdt.Cell(5, 1).Value = "PLC_Hat1";
+                wsUdt.Cell(5, 2).Value = "";
+                wsUdt.Cell(5, 3).Value = "UDT_Alarm";
+                wsUdt.Cell(5, 4).Value = "Ack";
+                wsUdt.Cell(5, 5).Value = "Bool";
+                wsUdt.Cell(5, 6).Value = "false";
+                wsUdt.Cell(5, 7).Value = "Genel alarm onay";
+                wsUdt.Columns().AdjustToContents();
+
+                // 3. PlcTags Sayfası
                 var wsTags = wb.Worksheets.Add("PlcTags");
                 string[] tagHeaders = { "PlcDeviceName", "FolderPath", "TagTableName", "TagName", "DataType", "LogicalAddress", "Comment" };
                 WriteHeaderRow(wsTags, tagHeaders);
@@ -66,7 +104,7 @@ namespace TiaPortalAutomation.Services
                 wsTags.Cell(4, 7).Value = "Hat hızı (m/dk)";
                 wsTags.Columns().AdjustToContents();
 
-                // 3. DataBlocks Sayfası
+                // 4. DataBlocks Sayfası
                 var wsDb = wb.Worksheets.Add("DataBlocks");
                 string[] dbHeaders = { "PlcDeviceName", "FolderPath", "BlockName", "FieldName", "DataType", "InitialValue", "Comment" };
                 WriteHeaderRow(wsDb, dbHeaders);
@@ -524,5 +562,109 @@ namespace TiaPortalAutomation.Services
 
             return string.Join("/", parts);
         }
+
+        public List<PlcDataTypeMemberModel> ReadPlcDataTypesFromExcel(string filePath)
+        {
+            var result = new List<PlcDataTypeMemberModel>();
+            if (string.IsNullOrWhiteSpace(filePath))
+                return result;
+
+            using (var workbook = new XLWorkbook(filePath))
+            {
+                var worksheet = workbook.Worksheets.FirstOrDefault(ws =>
+                    string.Equals(ws.Name, "PlcDataTypes", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ws.Name, "PlcDataType", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ws.Name, "UDT", StringComparison.OrdinalIgnoreCase));
+
+                if (worksheet == null)
+                    return result;
+
+                var headerMap = BuildHeaderMap(worksheet);
+                var lastRowUsed = worksheet.LastRowUsed();
+                int lastRow = lastRowUsed != null ? lastRowUsed.RowNumber() : 1;
+
+                for (int row = 2; row <= lastRow; row++)
+                {
+                    string deviceName = GetCellString(worksheet, row, headerMap, "PlcDeviceName", "DeviceName", "Plc");
+                    string folderPath = NormalizeFolderPath(GetCellString(worksheet, row, headerMap,
+                        "FolderPath", "Folder", "KlasorYolu", "KlasörYolu", "Klasor", "Klasör"));
+                    string udtName = GetCellString(worksheet, row, headerMap, "UdtName", "DataTypeName", "Udt", "TypeName");
+                    string memberName = GetCellString(worksheet, row, headerMap, "MemberName", "FieldName", "ElementName", "Name");
+                    string dataType = GetCellString(worksheet, row, headerMap, "DataType", "Type", "VarType");
+                    string startValue = GetCellString(worksheet, row, headerMap, "StartValue", "InitialValue", "DefaultValue", "Value");
+                    string comment = GetCellString(worksheet, row, headerMap, "Comment", "Description", "Açıklama");
+
+                    bool allEmpty = string.IsNullOrWhiteSpace(deviceName) &&
+                                    string.IsNullOrWhiteSpace(folderPath) &&
+                                    string.IsNullOrWhiteSpace(udtName) &&
+                                    string.IsNullOrWhiteSpace(memberName) &&
+                                    string.IsNullOrWhiteSpace(dataType) &&
+                                    string.IsNullOrWhiteSpace(startValue) &&
+                                    string.IsNullOrWhiteSpace(comment);
+
+                    if (allEmpty)
+                        continue;
+
+                    var item = new PlcDataTypeMemberModel
+                    {
+                        PlcDeviceName = deviceName.Trim(),
+                        FolderPath = folderPath,
+                        UdtName = udtName.Trim(),
+                        MemberName = memberName.Trim(),
+                        DataType = string.IsNullOrWhiteSpace(dataType) ? "Bool" : dataType.Trim(),
+                        StartValue = startValue.Trim(),
+                        Comment = comment.Trim()
+                    };
+
+                    if (string.IsNullOrWhiteSpace(item.PlcDeviceName) ||
+                        string.IsNullOrWhiteSpace(item.UdtName) ||
+                        string.IsNullOrWhiteSpace(item.MemberName))
+                    {
+                        item.StatusText = "Eksik Satır";
+                    }
+
+                    result.Add(item);
+                }
+            }
+
+            return result;
+        }
+
+        private static Dictionary<string, int> BuildHeaderMap(IXLWorksheet worksheet)
+        {
+            var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var lastColUsed = worksheet.LastColumnUsed();
+            int lastCol = lastColUsed != null ? lastColUsed.ColumnNumber() : 1;
+
+            for (int col = 1; col <= lastCol; col++)
+            {
+                string header = worksheet.Cell(1, col).GetString().Trim();
+                if (!string.IsNullOrWhiteSpace(header) && !map.ContainsKey(header))
+                {
+                    map[header] = col;
+                }
+            }
+
+            return map;
+        }
+
+        private static string GetCellString(
+            IXLWorksheet worksheet,
+            int row,
+            Dictionary<string, int> headerMap,
+            params string[] candidateHeaders)
+        {
+            foreach (var candidate in candidateHeaders)
+            {
+                int colIndex;
+                if (headerMap.TryGetValue(candidate, out colIndex))
+                {
+                    return worksheet.Cell(row, colIndex).GetString();
+                }
+            }
+
+            return string.Empty;
+        }
+
     }
 }
